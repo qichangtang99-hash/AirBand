@@ -199,38 +199,37 @@ export class MusicEngine {
     const step = this.tick % 8;
     this.tick += 1;
 
+    // Block chords: every instrument strikes the full voicing together on the
+    // beat grid, like the reference site. No arpeggio.
     if (this.active === "Guitar") {
-      const note = voicing.arp[step % voicing.arp.length];
-      synth.triggerAttackRelease(note, "16n", time, 0.5);
-      if (step === 0) {
-        voicing.arp.forEach((n, i) => {
-          synth.triggerAttackRelease(n, "8n", time + i * 0.045, 0.32);
+      // Strum feel: the notes of the chord are released a few ms apart.
+      if (step % 4 === 0) {
+        voicing.pad.forEach((n, i) => {
+          synth.triggerAttackRelease(n, "2n", time + i * 0.035, 0.42);
         });
       }
     } else if (this.active === "Piano") {
-      const note = voicing.arp[step % voicing.arp.length];
-      synth.triggerAttackRelease(note, "16n", time, 0.3);
-      if (step === 0 || step === 4) {
-        synth.triggerAttackRelease(voicing.pad, "2n", time, 0.34);
+      if (step % 2 === 0) {
+        synth.triggerAttackRelease(voicing.pad, "4n", time, 0.4);
       }
     } else if (this.active === "Synth") {
-      if (step === 0 || step === 4) {
+      if (step % 4 === 0) {
         synth.triggerAttackRelease(voicing.pad, "2n", time, 0.42);
       }
       if (step === 6) {
-        synth.triggerAttackRelease(voicing.arp[3], "8n", time, 0.3);
+        synth.triggerAttackRelease(voicing.pad[2], "8n", time, 0.28);
       }
     } else if (this.active === "Strings") {
       if (step === 0) {
         synth.triggerAttackRelease(voicing.pad, "1m", time, 0.4);
       }
     } else {
-      // Organ: sustained chord with an octave stab on the back beat.
+      // Organ: sustained chord with a gentle top-note repeat on the back beat.
       if (step === 0) {
         synth.triggerAttackRelease(voicing.pad, "1m", time, 0.4);
       }
       if (step === 6) {
-        synth.triggerAttackRelease(voicing.arp[3], "16n", time, 0.22);
+        synth.triggerAttackRelease(voicing.pad[2], "16n", time, 0.22);
       }
     }
 
@@ -265,6 +264,8 @@ export class MusicEngine {
   }
 
   private commitPending(_time: number) {
+    // Immediate switching: the pending flag is now cleared instantly in
+    // requestChord(); this bar-line callback stays only as a safety net.
     if (!this.pending) return;
     const next = this.pending;
     this.pending = null;
@@ -272,16 +273,12 @@ export class MusicEngine {
     this.onChordCommitted?.(next);
   }
 
-  /** Request a chord. While playing it lands on the next bar line. */
+  /** Request a chord. It takes effect immediately, even while playing. */
   requestChord(chord: ChordName) {
-    if (!this.state.playing) {
-      this.chord = chord;
-      this.pending = null;
-      this.onChordCommitted?.(chord);
-      return { pending: false };
-    }
-    this.pending = chord;
-    return { pending: true };
+    this.pending = null;
+    this.chord = chord;
+    this.onChordCommitted?.(chord);
+    return { pending: false };
   }
 
   setInstrument(name: Instrument) {
