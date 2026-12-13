@@ -1,0 +1,514 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { GestureRecognizerResult } from "@mediapipe/tasks-vision";
+import { Landing } from "./components/Landing";
+import { Stage } from "./components/Stage";
+import { ControlPanel, LogConsole } from "./components/Panels";
+import { Visualizer } from "./components/Visualizer";
+import { MusicEngine } from "./lib/music";
+import { SerialLink, isSerialSupported } from "./lib/serial";
+import { HandTracker, drawHand, openCamera, stopStream } from "./lib/vision";
+import { PoseStabilizer, chordForFingers, countExtendedFingers, type Landmark } from "./lib/gestures";
+import {
+  applyHardwareCommand,
+  parseArduinoLine,
+  serializeState,
+  type HardwareCommand,
+} from "./lib/protocol";
+import {
+  CHORDS,
+  INITIAL_STATE,
+  INSTRUMENTS,
+  type ChordName,
+  type ConnectionState,
+  type Detection,
+  type LogEntry,
+  type LogKind,
+  type MusicState,
+} from "./types";
+
+const MAX_LOGS = 120;
+
+export default function App() {
+  const [started, setStarted] = useState(false);
+  const [state, setState] = useState<MusicState>(INITIAL_STATE);
+  const [connection, setConnection] = useState<ConnectionState>("disconnected");
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [detection, setDetection] = useState<Detection | null>(null);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [visionReady, setVisionReady] = useState(false);
+  const [holdMs, setHoldMs] = useState(220);
+  const [arduinoNote, setArduinoNote] = useState<string | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<MusicEngine | null>(null);
+  const serialRef = useRef<SerialLink | null>(null);
+  const trackerRef = useRef<HandTracker | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const stabilizerRef = useRef(new PoseStabilizer(220));
+  const stateRef = useRef(state);
+  const logIdRef = useRef(0);
+  const lastDetectionPaint = useRef(0);
+  const wantCameraRef = useRef(false);
+
+  const cameraSupported = useMemo(
+    () => typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia),
+    [],
+  );
+  const serialSupported = useMemo(() => isSerialSupported(), []);
+
+  const pushLog = useCallback((kind: LogKind, text: string) => {
+    logIdRef.current += 1;
+    const entry: LogEntry = { id: logIdRef.current, kind, text, at: Date.now() };
+    setLogs((previous) => [...previous.slice(-MAX_LOGS + 1), entry]);
+  }, []);
+
+  const sendState = useCallback(
+    (next: MusicState) => {
+      const link = serialRef.current;
+      if (!link?.connected) return;
+      const line = serializeState(next);
+      void link.send(line).then((ok) => {
+        if (ok) pushLog("TX", line);
+      });
+    },
+    [pushLog],
+  );
+
+  const updateState = useCallback(
+    (next: MusicState) => {
+      stateRef.current = next;
+      setState(next);
+      sendState(next);
+    },
+    [sendState],
+  );
+
+  const applyCommand = useCallback(
+    (command: HardwareCommand) => {
+      const previous = stateRef.current;
+      const next = applyHardwareCommand(previous, command);
+      const engine = engineRef.current;
+
+      if (engine) {
+        if (next.instrumentIndex !== previous.instrumentIndex) {
+          engine.setInstrument(INSTRUMENTS[next.instrumentIndex]);
+        }
+        if (next.volume !== previous.volume) engine.applyVolume(next.volume);
+        if (next.bpm !== previous.bpm) engine.setBpm(next.bpm);
+        if (next.playing !== previous.playing) {
+          if (next.playing) void engine.play();
+          else engine.pause();
+        }
+      }
+      updateState(next);
+    },
+    [updateState],
+  );
+
+  const commitChord = useCallback(
+    (chord: ChordName, origin: "camera" | "sim") => {
+      const previous = stateRef.current;
+      if (previous.chord === chord && !previous.pendingChord) return;
+
+      const engine = engineRef.current;
+      if (!engine) {
+        updateState({ ...previous, chord, pendingChord: null });
+        return;
+      }
+
+      const result = engine.requestChord(chord);
+      if (result.pending) {
+        updateState({ ...previous, pendingChord: chord });
+      } else {
+        updateState({ ...previous, chord, pendingChord: null });
+      }
+      if (origin === "sim") pushLog("CAMERA", `CHORD,${chord}`);
+    },
+    [pushLog, updateState],
+  );
+
+  const handleSerialLine = useCallback(
+    (line: string) => {
+      const parsed = parseArduinoLine(line);
+      if (parsed.type === "noise") {
+        if (parsed.text) pushLog("RX", `${parsed.text}   (unparsed)`);
+        return;
+      }
+      if (parsed.type === "ready") {
+        pushLog("RX", "READY");
+        setArduinoNote("Arduino ready · OLED listening for STATE");
+        return;
+      }
+      pushLog("RX", parsed.command);
+      applyCommand(parsed.command);
+    },
+    [applyCommand, pushLog],
+  );
+
+  const connectSerial = useCallback(async () => {
+    if (!serialSupported) {
+      pushLog("ERROR", "Web Serial is not available in this browser.");
+      return;
+    }
+    if (!serialRef.current) serialRef.current = new SerialLink();
+    const link = serialRef.current;
+    link.onLine = handleSerialLine;
+    link.onStateChange = (next, info) => {
+      setConnection(next);
+      if (info) {
+        setArduinoNote(info);
+        pushLog(next === "connected" ? "SYSTEM" : "SYSTEM", info);
+      }
+      if (next === "connected") sendState(stateRef.current);
+    };
+    try {
+      await link.connect();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setConnection("disconnected");
+      setArduinoNote(null);
+      pushLog("ERROR", `Serial connection failed: ${message}`);
+    }
+  }, [handleSerialLine, pushLog, sendState, serialSupported]);
+
+  const disconnectSerial = useCallback(async () => {
+    await serialRef.current?.disconnect();
+  }, []);
+
+  const handleVision = useCallback(
+    (result: GestureRecognizerResult, inferenceMs: number) => {
+      const landmarks = (result.landmarks?.[0] ?? null) as Landmark[] | null;
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext("2d");
+      if (ctx && canvas) {
+        drawHand(ctx, landmarks ?? [], canvas.width, canvas.height, "#58e1c8");
+      }
+
+      const now = performance.now();
+
+      if (!landmarks) {
+        stabilizerRef.current.update(null, now);
+        if (now - lastDetectionPaint.current > 90) {
+          lastDetectionPaint.current = now;
+          setDetection(null);
+        }
+        return;
+      }
+
+      const fingers = countExtendedFingers(landmarks);
+      const chord = chordForFingers(fingers);
+      const stability = stabilizerRef.current.update(chord, now);
+      const gesture = result.gestures?.[0]?.[0];
+
+      if (now - lastDetectionPaint.current > 70 || stability.committed) {
+        lastDetectionPaint.current = now;
+        setDetection({
+          fingers,
+          chord,
+          label: gesture?.categoryName ?? "None",
+          score: gesture?.score ?? 0,
+          committed: stability.committed,
+          progress: stability.progress,
+          latencyMs: inferenceMs,
+        });
+      }
+
+      if (stability.committed && chord) {
+        pushLog("CAMERA", `CHORD,${chord}  ·  held ${Math.round(stability.elapsedMs)} ms`);
+        commitChord(chord, "camera");
+      }
+    },
+    [commitChord, pushLog],
+  );
+
+  const enableCamera = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    setCameraError(null);
+    try {
+      if (!trackerRef.current) trackerRef.current = new HandTracker();
+      const tracker = trackerRef.current;
+      if (!tracker.ready) {
+        pushLog("SYSTEM", "Loading hand tracking model...");
+        await tracker.init();
+        setVisionReady(true);
+        pushLog("SYSTEM", "Hand tracking ready (runs on this device).");
+      }
+      if (!streamRef.current) {
+        const stream = await openCamera(video);
+        streamRef.current = stream;
+      }
+      setCameraOn(true);
+      tracker.onResult = (result, _video, inferenceMs) => handleVision(result, inferenceMs);      tracker.onError = (message) => {
+        if (!/closed|disposed/i.test(message)) pushLog("ERROR", `Vision: ${message}`);
+      };
+      tracker.start(video);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setCameraOn(false);
+      setCameraError(
+        /permission|denied|NotAllowed/i.test(message)
+          ? "Camera permission was blocked. Allow it in the address bar, then retry."
+          : message,
+      );
+      pushLog("ERROR", `Camera: ${message}`);
+    }
+  }, [handleVision, pushLog]);
+
+  const startSession = useCallback(
+    async (withCamera: boolean) => {
+      setStarted(true);
+      wantCameraRef.current = withCamera;
+
+      const engine = new MusicEngine(stateRef.current);
+      engineRef.current = engine;
+      engine.onChordCommitted = (chord) => {
+        const previous = stateRef.current;
+        if (previous.chord === chord && !previous.pendingChord) return;
+        updateState({ ...previous, chord, pendingChord: null });
+      };
+
+      try {
+        await engine.start();
+        engine.applyVolume(stateRef.current.volume, 0);
+        pushLog("SYSTEM", "Audio engine ready · Tone.js");
+      } catch (error) {
+        pushLog("ERROR", `Audio engine failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      pushLog("SYSTEM", "Simulator initialized.");
+        pushLog("SYSTEM", "Keys: 1-4 chords, space play, left/right instrument, up/down volume");
+    },
+    [pushLog, updateState],
+  );
+
+  // The video element only exists after the app view mounts, so the camera is
+  // opened from an effect rather than directly inside the click handler.
+  useEffect(() => {
+    if (!started || !wantCameraRef.current) return;
+    wantCameraRef.current = false;
+    void enableCamera();
+  }, [enableCamera, started]);
+
+  useEffect(() => {
+    stabilizerRef.current.setHold(holdMs);
+  }, [holdMs]);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  useEffect(() => {
+    if (!started) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      const chordByDigit: Record<string, ChordName> = {
+        Digit1: "C",
+        Digit2: "G",
+        Digit3: "Am",
+        Digit4: "F",
+      };
+      if (chordByDigit[event.code]) {
+        event.preventDefault();
+        commitChord(chordByDigit[event.code], "sim");
+        return;
+      }
+      switch (event.code) {
+        case "Space":
+          event.preventDefault();
+          pushLog("RX", "PLAY,TOGGLE");
+          applyCommand("PLAY,TOGGLE");
+          break;
+        case "ArrowRight":
+          event.preventDefault();
+          pushLog("RX", "INSTRUMENT,NEXT");
+          applyCommand("INSTRUMENT,NEXT");
+          break;
+        case "ArrowLeft":
+          event.preventDefault();
+          pushLog("RX", "INSTRUMENT,PREV");
+          applyCommand("INSTRUMENT,PREV");
+          break;
+        case "ArrowUp":
+          event.preventDefault();
+          pushLog("RX", "VOLUME,UP");
+          applyCommand("VOLUME,UP");
+          break;
+        case "ArrowDown":
+          event.preventDefault();
+          pushLog("RX", "VOLUME,DOWN");
+          applyCommand("VOLUME,DOWN");
+          break;
+        default:
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [applyCommand, commitChord, pushLog, started]);
+
+  useEffect(() => {
+    if (!started) return;
+    // Small diagnostics hook: handy on demo day and in the report's test section.
+    (window as unknown as { __airband?: unknown }).__airband = {
+      getState: () => stateRef.current,
+      getContextState: () => engineRef.current?.contextState() ?? "not-started",
+    };
+  }, [started]);
+
+  useEffect(() => {
+    return () => {
+      trackerRef.current?.dispose();
+      stopStream(streamRef.current);
+      engineRef.current?.dispose();
+      void serialRef.current?.disconnect();
+    };
+  }, []);
+
+  const resetSession = useCallback(() => {
+    const engine = engineRef.current;
+    engine?.pause();
+    engine?.setInstrument(INSTRUMENTS[INITIAL_STATE.instrumentIndex]);
+    engine?.applyVolume(INITIAL_STATE.volume, 0);
+    engine?.setBpm(INITIAL_STATE.bpm);
+    stabilizerRef.current.reset();
+    setDetection(null);
+    updateState({ ...INITIAL_STATE });
+    pushLog("SYSTEM", "Session reset to defaults.");
+  }, [pushLog, updateState]);
+
+  const getWaveform = useCallback(() => engineRef.current?.getWaveform() ?? null, []);
+  const getLevel = useCallback(() => engineRef.current?.getLevel() ?? 0, []);
+
+  if (!started) {
+    return (
+      <Landing
+        onStart={startSession}
+        cameraSupported={cameraSupported}
+        serialSupported={serialSupported}
+      />
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="appbar">
+        <div className="brand brand--sm">
+          <span className="brand__mark" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+          <span className="brand__name">AirBand</span>
+        </div>
+
+        <div className="appbar__meta">
+          <span className="appbar__tagline">Hybrid gesture music system</span>
+        </div>
+
+        <div className="appbar__right">
+          <span className={`tag ${connection === "connected" ? "tag--live" : "tag--muted"}`}>
+            <span className={`dot ${connection === "connected" ? "dot--live" : ""}`} />
+            {connection === "connected" ? "Arduino live" : "Simulation"}
+          </span>
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() => {
+              if (cameraOn) {
+                trackerRef.current?.stop();
+                stopStream(streamRef.current);
+                streamRef.current = null;
+                if (videoRef.current) videoRef.current.srcObject = null;
+                const canvas = canvasRef.current;
+                canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+                setCameraOn(false);
+                setDetection(null);
+                pushLog("SYSTEM", "Camera stopped.");
+              } else {
+                void enableCamera();
+              }
+            }}
+          >
+            {cameraOn ? "Camera off" : "Camera on"}
+          </button>
+          <button
+            className={`btn btn--sm ${state.playing ? "btn--ghost" : "btn--primary"}`}
+            onClick={() => {
+              pushLog("RX", "PLAY,TOGGLE");
+              applyCommand("PLAY,TOGGLE");
+            }}
+          >
+            {state.playing ? "Pause" : "Play"}
+          </button>
+        </div>
+      </header>
+
+      <main className="layout">
+        <div className="layout__stage">
+          <Stage
+            videoRef={videoRef}
+            canvasRef={canvasRef}
+            cameraOn={cameraOn}
+            detection={detection}
+            chord={state.chord}
+            pendingChord={state.pendingChord}
+            playing={state.playing}
+            onEnableCamera={() => void enableCamera()}
+            cameraError={cameraError}
+            visionReady={visionReady}
+          />
+
+          <section className="nowplaying">
+            <div className="nowplaying__info">
+              <p className="label">Now playing</p>
+              <p className="nowplaying__line">
+                <span className="nowplaying__instrument">{INSTRUMENTS[state.instrumentIndex]}</span>
+                <span className="nowplaying__sep">/</span>
+                <span className="nowplaying__chord">{state.chord}</span>
+              </p>
+              <p className="hint">
+                {state.playing
+                  ? `${state.bpm} BPM · 4/4 · chord changes land on the bar`
+                  : "Paused · press space or the button to start the groove"}
+              </p>
+            </div>
+            <div className="nowplaying__wave">
+              <Visualizer getWaveform={getWaveform} getLevel={getLevel} playing={state.playing} />
+            </div>
+          </section>
+        </div>
+
+        <ControlPanel
+          state={state}
+          connection={connection}
+          serialSupported={serialSupported}
+          onConnect={() => void connectSerial()}
+          onDisconnect={() => void disconnectSerial()}
+          onCommand={(command) => {
+            pushLog("RX", command);
+            applyCommand(command);
+          }}
+          onChord={(chord) => commitChord(chord, "sim")}
+          holdMs={holdMs}
+          onHoldMs={setHoldMs}
+          onReset={resetSession}
+          arduinoNote={arduinoNote}
+        />
+      </main>
+
+      <LogConsole logs={logs} onClear={() => setLogs([])} />
+
+      <footer className="appfoot">
+        <span className="mono">AirBand v1.0 · BE202 Group 14</span>
+        <span className="mono">
+          {CHORDS.join(" / ")} - camera chords, Arduino instruments
+        </span>
+      </footer>
+    </div>
+  );
+}
+
