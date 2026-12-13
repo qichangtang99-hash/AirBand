@@ -235,7 +235,11 @@ export default function App() {
 
       const now = performance.now();
 
-      // Volume hand: map wrist y in [0.75 (low) .. 0.15 (high)] to 0-100 %.
+      // Volume hand: map wrist y in a compact mid-frame band so a small,
+      // comfortable hand movement covers the full 0-100 % range — no need to
+      // reach the top of the frame.
+      //   y = 0.70 (hand at mid-low height) ->   0 %
+      //   y = 0.35 (hand at mid-high height) -> 100 %
       // Guards against accidental muting:
       //   1. the hand must be tracked continuously for VOLUME_ARM_MS before
       //      volume updates engage (a stray half-visible detection "warms up"
@@ -244,12 +248,14 @@ export default function App() {
       //      the Arduino still can (intentional mute), stray hands cannot.
       const VOLUME_ARM_MS = 400;
       const VOLUME_FLOOR = 10;
+      const VOLUME_Y_LOW = 0.7;
+      const VOLUME_Y_HIGH = 0.35;
       let volumeValue: number | null = null;
       if (volumeHand) {
         if (volumeHandSinceRef.current == null) volumeHandSinceRef.current = now;
         const y = volumeHand[0].y;
-        const clamped = Math.max(0.15, Math.min(0.75, y));
-        const pct = Math.round(((0.75 - clamped) / 0.6) * 100);
+        const clamped = Math.max(VOLUME_Y_HIGH, Math.min(VOLUME_Y_LOW, y));
+        const pct = Math.round(((VOLUME_Y_LOW - clamped) / (VOLUME_Y_LOW - VOLUME_Y_HIGH)) * 100);
         const prev = volumeSmoothRef.current;
         volumeSmoothRef.current = prev == null ? pct : Math.round(prev * 0.5 + pct * 0.5);
         volumeValue = volumeSmoothRef.current;
