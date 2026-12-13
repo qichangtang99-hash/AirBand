@@ -51,6 +51,7 @@ export default function App() {
   const logIdRef = useRef(0);
   const lastDetectionPaint = useRef(0);
   const wantCameraRef = useRef(false);
+  const volumeSmoothRef = useRef<number | null>(null);
 
   const cameraSupported = useMemo(
     () => typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia),
@@ -110,20 +111,17 @@ export default function App() {
   const commitChord = useCallback(
     (chord: ChordName, origin: "camera" | "sim") => {
       const previous = stateRef.current;
-      if (previous.chord === chord && !previous.pendingChord) return;
-
       const engine = engineRef.current;
+
       if (!engine) {
         updateState({ ...previous, chord, pendingChord: null });
         return;
       }
 
-      const result = engine.requestChord(chord);
-      if (result.pending) {
-        updateState({ ...previous, pendingChord: chord });
-      } else {
-        updateState({ ...previous, chord, pendingChord: null });
-      }
+      // Every confirmed request = exactly one strike, even for the same chord
+      // (the stabiliser upstream guarantees camera gestures are discrete).
+      engine.requestChord(chord);
+      updateState({ ...previous, chord, pendingChord: null });
       if (origin === "sim") pushLog("CAMERA", `CHORD,${chord}`);
     },
     [pushLog, updateState],
@@ -179,16 +177,57 @@ export default function App() {
 
   const handleVision = useCallback(
     (result: GestureRecognizerResult, inferenceMs: number) => {
-      const landmarks = (result.landmarks?.[0] ?? null) as Landmark[] | null;
+      const hands = ((result.landmarks ?? []) as Landmark[][]).slice(0, 2);
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
+
+      // Role assignment (reference-site style, two hands):
+      //   chord hand  = the hand with the larger raw wrist x (appears on the
+      //                 left in the mirrored selfie view = usually your left hand)
+      //   volume hand = the other one, its height (wrist y) sets the volume
+      let chordHand: Landmark[] | null = null;
+      let volumeHand: Landmark[] | null = null;
+      if (hands.length === 1) {
+        chordHand = hands[0];
+      } else if (hands.length >= 2) {
+        const sorted = [...hands].sort((a, b) => b[0].x - a[0].x);
+        chordHand = sorted[0];
+        volumeHand = sorted[1];
+      }
+
       if (ctx && canvas) {
-        drawHand(ctx, landmarks ?? [], canvas.width, canvas.height, "#58e1c8");
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const accentFor = (hand: Landmark[] | null) =>
+          hand && hand === volumeHand ? "#8b7aff" : "#58e1c8";
+        for (const hand of hands) {
+          drawHand(ctx, hand, canvas.width, canvas.height, accentFor(hand), false);
+        }
       }
 
       const now = performance.now();
 
-      if (!landmarks) {
+      // Volume hand: map wrist y in [0.75 (low) .. 0.15 (high)] to 0-100 %,
+      // smoothed and quantised to 10 % steps before it reaches the state.
+      let volumeValue: number | null = null;
+      if (volumeHand) {
+        const y = volumeHand[0].y;
+        const clamped = Math.max(0.15, Math.min(0.75, y));
+        const pct = Math.round(((0.75 - clamped) / 0.6) * 100);
+        const prev = volumeSmoothRef.current;
+        volumeSmoothRef.current = prev == null ? pct : Math.round(prev * 0.5 + pct * 0.5);
+        volumeValue = volumeSmoothRef.current;
+
+        const nextVol = Math.max(0, Math.min(100, Math.round(volumeSmoothRef.current / 10) * 10));
+        if (nextVol !== stateRef.current.volume) {
+          engineRef.current?.applyVolume(nextVol);
+          pushLog("CAMERA", `VOLUME,${nextVol}%`);
+          updateState({ ...stateRef.current, volume: nextVol });
+        }
+      } else {
+        volumeSmoothRef.current = null;
+      }
+
+      if (!chordHand) {
         stabilizerRef.current.update(null, now);
         if (now - lastDetectionPaint.current > 90) {
           lastDetectionPaint.current = now;
@@ -197,7 +236,7 @@ export default function App() {
         return;
       }
 
-      const fingers = countExtendedFingers(landmarks);
+      const fingers = countExtendedFingers(chordHand);
       const chord = chordForFingers(fingers);
       const stability = stabilizerRef.current.update(chord, now);
       const gesture = result.gestures?.[0]?.[0];
@@ -212,6 +251,7 @@ export default function App() {
           committed: stability.committed,
           progress: stability.progress,
           latencyMs: inferenceMs,
+          volumeValue,
         });
       }
 
@@ -220,7 +260,7 @@ export default function App() {
         commitChord(chord, "camera");
       }
     },
-    [commitChord, pushLog],
+    [commitChord, pushLog, updateState],
   );
 
   const enableCamera = useCallback(async () => {

@@ -193,47 +193,36 @@ export class MusicEngine {
 
   private playStep(time: number) {
     if (!this.started) return;
+    // Backing groove only: drums + bass. Chord voicings are NOT looped here —
+    // every chord strike is a one-shot event fired by a gesture (see strike()).
+    const step = this.tick % 8;
+    this.tick += 1;
+    this.playDrums(step, time);
+  }
+
+  /**
+   * One-shot chord strike fired by a gesture event. One confirmed gesture =
+   * exactly one strike, like the reference site. Guitar gets a light strum
+   * spread, everything else plays the voicing as a block.
+   */
+  strike() {
+    if (!this.started) return;
     const synth = this.currentSynth();
     if (!synth) return;
     const voicing = CHORD_VOICINGS[this.chord];
-    const step = this.tick % 8;
-    this.tick += 1;
 
-    // Block chords: every instrument strikes the full voicing together on the
-    // beat grid, like the reference site. No arpeggio.
     if (this.active === "Guitar") {
-      // Strum feel: the notes of the chord are released a few ms apart.
-      if (step % 4 === 0) {
-        voicing.pad.forEach((n, i) => {
-          synth.triggerAttackRelease(n, "2n", time + i * 0.035, 0.42);
-        });
-      }
-    } else if (this.active === "Piano") {
-      if (step % 2 === 0) {
-        synth.triggerAttackRelease(voicing.pad, "4n", time, 0.4);
-      }
+      const t0 = Tone.now();
+      voicing.pad.forEach((note, i) => {
+        synth.triggerAttackRelease(note, "2n", t0 + i * 0.03, 0.5);
+      });
     } else if (this.active === "Synth") {
-      if (step % 4 === 0) {
-        synth.triggerAttackRelease(voicing.pad, "2n", time, 0.42);
-      }
-      if (step === 6) {
-        synth.triggerAttackRelease(voicing.pad[2], "8n", time, 0.28);
-      }
-    } else if (this.active === "Strings") {
-      if (step === 0) {
-        synth.triggerAttackRelease(voicing.pad, "1m", time, 0.4);
-      }
+      synth.triggerAttackRelease(voicing.pad, "4n", undefined, 0.5);
+    } else if (this.active === "Strings" || this.active === "Organ") {
+      synth.triggerAttackRelease(voicing.pad, "2n", undefined, 0.45);
     } else {
-      // Organ: sustained chord with a gentle top-note repeat on the back beat.
-      if (step === 0) {
-        synth.triggerAttackRelease(voicing.pad, "1m", time, 0.4);
-      }
-      if (step === 6) {
-        synth.triggerAttackRelease(voicing.pad[2], "16n", time, 0.22);
-      }
+      synth.triggerAttackRelease(voicing.pad, "4n", undefined, 0.5);
     }
-
-    this.playDrums(step, time);
   }
 
   private playDrums(step: number, time: number) {
@@ -273,10 +262,15 @@ export class MusicEngine {
     this.onChordCommitted?.(next);
   }
 
-  /** Request a chord. It takes effect immediately, even while playing. */
+  /**
+   * Request a chord: it becomes current immediately and is struck ONCE.
+   * One gesture = one strike. The backing groove (drums/bass) is independent
+   * and follows the current chord.
+   */
   requestChord(chord: ChordName) {
     this.pending = null;
     this.chord = chord;
+    this.strike();
     this.onChordCommitted?.(chord);
     return { pending: false };
   }

@@ -33,7 +33,7 @@ export class HandTracker {
     const fileset = await FilesetResolver.forVisionTasks(asset("mediapipe/wasm"));
     const common = {
       runningMode: "VIDEO" as const,
-      numHands: 1,
+      numHands: 2,
       minHandDetectionConfidence: 0.55,
       minHandPresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
@@ -127,8 +127,9 @@ export function drawHand(
   width: number,
   height: number,
   accent: string,
+  clear = true,
 ) {
-  ctx.clearRect(0, 0, width, height);
+  if (clear) ctx.clearRect(0, 0, width, height);
   if (!landmarks.length) return;
 
   ctx.lineWidth = Math.max(2, width / 320);

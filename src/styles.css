@@ -732,6 +732,16 @@ ol {
   white-space: nowrap;
 }
 
+.stage__poseVol {
+  font-size: 11px;
+  color: var(--violet);
+  white-space: nowrap;
+}
+
+.stage__vol {
+  color: var(--violet);
+}
+
 .stage__readout {
   display: flex;
   align-items: center;

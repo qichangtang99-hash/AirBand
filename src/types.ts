@@ -49,4 +49,6 @@ export interface Detection {
   progress: number;
   /** Milliseconds between frame capture and UI state update. */
   latencyMs: number;
+  /** Volume hand target in percent when a second hand is visible, else null. */
+  volumeValue: number | null;
 }

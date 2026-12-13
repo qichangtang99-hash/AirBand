@@ -104,6 +104,12 @@ export function Stage({
               {detection && detection.score > 0 && (
                 <span className="stage__conf mono">{Math.round(detection.score * 100)}%</span>
               )}
+              {detection && detection.volumeValue != null && (
+                <>
+                  <span className="stage__hudSplit" />
+                  <span className="mono stage__vol">VOL {Math.round(detection.volumeValue)}%</span>
+                </>
+              )}
             </div>
 
             <div className="stage__pose">
@@ -118,6 +124,11 @@ export function Stage({
               <p className="stage__poseText">
                 {pendingChord ? `queued ${pendingChord}` : `hold to confirm ${chord}`}
               </p>
+              {detection && detection.volumeValue != null && (
+                <span className="stage__poseVol mono">
+                  hand height → volume {Math.round(detection.volumeValue)}%
+                </span>
+              )}
             </div>
           </>
         )}

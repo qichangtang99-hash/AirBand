@@ -29,9 +29,11 @@ export function Landing({ onStart, cameraSupported, serialSupported }: Props) {
           <span className="grad">One band.</span>
         </h1>
         <p className="lede">
-          Your webcam reads hand shapes to change chords. A physical Arduino gesture
-          sensor switches instruments, volume and playback. Everything is synthesised
-          in the browser — no install, no cloud, no samples to download.
+          Your left hand plays chords — every gesture strikes the chord once.
+          Your right hand slides up and down to shape the volume. A physical
+          Arduino gesture sensor switches instruments and playback. Everything
+          is synthesised in the browser — no install, no cloud, no samples to
+          download.
         </p>
 
         <div className="landing__actions">
@@ -53,14 +55,15 @@ export function Landing({ onStart, cameraSupported, serialSupported }: Props) {
           <li>2 fingers · G</li>
           <li>3 fingers · Am</li>
           <li>open hand · F</li>
+          <li>other hand · volume</li>
         </ul>
 
         <div className="landing__grid">
           <article className="mini">
-            <h2>01 · Camera → chords</h2>
+            <h2>01 · Hands → chords & volume</h2>
             <p>
-              MediaPipe tracks 21 hand landmarks locally. A pose must hold for about
-              220&nbsp;ms before the chord is accepted, so a shaky hand never retriggers.
+              MediaPipe tracks 21 landmarks per hand. One confirmed pose strikes
+              the chord exactly once. A second hand shapes the volume by height.
             </p>
           </article>
           <article className="mini">
