@@ -186,45 +186,58 @@ export default function App() {
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
 
-      /** Indices of hands whose finger count maps to a chord pose. */
-      const posesOf = (hs: Landmark[][]): number[] =>
-        hs
-          .map((h, i) => (chordForFingers(countExtendedFingers(h)) ? i : -1))
-          .filter((i) => i >= 0);
-
-      // Role assignment (two hands in frame):
-      //   The hand that actually shows a chord pose plays chords — this avoids
-      //   silently demoting a gesturing hand to volume duty when a second hand
-      //   (or wrist) drifts into the frame. Only fallback to position when
-      //   both hands show chord poses, or neither does.
+      // Role assignment (two hands in frame).
+      //
+      // A second hand only becomes the volume hand when it is an EXPLICIT open
+      // palm (5 extended fingers). Anything else — a hand resting at the edge,
+      // a fist, a half-open hand — is ignored completely, so simply raising the
+      // other hand can never hijack or mute the volume.
+      //
+      //   chord poses: 1-4 extended fingers (C / G / Am / F)
+      //                -> a single open palm still plays F when it is alone
+      //   volume hand: only in two-hand mode, and only when fully open
       let chordHand: Landmark[] | null = null;
       let volumeHand: Landmark[] | null = null;
+
+      const fingerCounts = hands.map((h) => countExtendedFingers(h));
+      const isChordPose = (n: number) => n >= 1 && n <= 4;
+      const isOpenPalm = (n: number) => n >= 5;
 
       if (hands.length === 1) {
         chordHand = hands[0];
       } else if (hands.length >= 2) {
-        const mapped = posesOf(hands);
-        if (mapped.length === 1) {
-          const idx = mapped[0];
-          chordHand = hands[idx];
-          volumeHand = hands[1 - idx];
-        } else if (mapped.length === 2) {
+        const [a, b] = hands;
+        const [fa, fb] = fingerCounts;
+        const aChord = isChordPose(fa);
+        const bChord = isChordPose(fb);
+        const aOpen = isOpenPalm(fa);
+        const bOpen = isOpenPalm(fb);
+
+        if (aChord && !bChord) {
+          chordHand = a;
+          if (bOpen) volumeHand = b;
+        } else if (bChord && !aChord) {
+          chordHand = b;
+          if (aOpen) volumeHand = a;
+        } else if (aChord && bChord) {
           // Both hands show chord poses: the one on the left of the mirrored
-          // view (larger raw wrist x, usually the left hand) keeps chords.
-          const sorted = [...hands].sort((a, b) => b[0].x - a[0].x);
-          chordHand = sorted[0];
-          volumeHand = sorted[1];
+          // view (larger raw wrist x, usually the left hand) keeps chords and
+          // the other hand is deliberately NOT used for volume.
+          chordHand = a[0].x >= b[0].x ? a : b;
+        } else if (aOpen !== bOpen) {
+          // One open palm, one non-pose hand: the palm is the volume hand and
+          // no chord is played (open palm with two hands = volume intent).
+          volumeHand = aOpen ? a : b;
+          chordHand = aOpen ? b : a;
         } else {
-          // Neither shows a chord pose: keep previous roles by wrist position.
+          // Neither hand shows a usable pose: keep previous roles by position.
           const prev = chordWristRef.current;
           if (prev) {
-            const d0 = Math.hypot(hands[0][0].x - prev.x, hands[0][0].y - prev.y);
-            const d1 = Math.hypot(hands[1][0].x - prev.x, hands[1][0].y - prev.y);
-            chordHand = d0 <= d1 ? hands[0] : hands[1];
-            volumeHand = d0 <= d1 ? hands[1] : hands[0];
+            const d0 = Math.hypot(a[0].x - prev.x, a[0].y - prev.y);
+            const d1 = Math.hypot(b[0].x - prev.x, b[0].y - prev.y);
+            chordHand = d0 <= d1 ? a : b;
           } else {
-            chordHand = hands[0];
-            volumeHand = hands[1];
+            chordHand = a;
           }
         }
       }
