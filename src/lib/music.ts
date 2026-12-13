@@ -93,24 +93,24 @@ export class MusicEngine {
     const specs: Record<Instrument, Record<string, unknown>> = {
       Piano: {
         oscillator: { type: "triangle" },
-        envelope: { attack: 0.004, decay: 0.75, sustain: 0.16, release: 1.1 },
+        envelope: { attack: 0.004, decay: 0.9, sustain: 0.55, release: 1.2 },
       },
       Guitar: {
         oscillator: { type: "sawtooth" },
-        envelope: { attack: 0.003, decay: 0.4, sustain: 0.02, release: 0.45 },
+        envelope: { attack: 0.003, decay: 0.7, sustain: 0.4, release: 0.8 },
         filter: { Q: 1, type: "lowpass", rolloff: -24 },
         filterEnvelope: {
           attack: 0.002,
-          decay: 0.16,
-          sustain: 0.05,
-          release: 0.3,
+          decay: 0.3,
+          sustain: 0.4,
+          release: 0.4,
           baseFrequency: 320,
           octaves: 3.4,
         },
       },
       Synth: {
         oscillator: { type: "fatsawtooth", count: 3, spread: 28 },
-        envelope: { attack: 0.012, decay: 0.28, sustain: 0.34, release: 0.6 },
+        envelope: { attack: 0.012, decay: 0.28, sustain: 0.55, release: 0.6 },
         filter: { Q: 3, type: "lowpass", rolloff: -12 },
         filterEnvelope: {
           attack: 0.01,

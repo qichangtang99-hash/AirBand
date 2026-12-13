@@ -55,6 +55,7 @@ export default function App() {
   const chordHandSeenRef = useRef(0);
   const lastChordAtRef = useRef(0);
   const simReleaseTimerRef = useRef<number | null>(null);
+  const chordWristRef = useRef<{ x: number; y: number } | null>(null);
 
   const cameraSupported = useMemo(
     () => typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia),
@@ -184,19 +185,50 @@ export default function App() {
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
 
-      // Role assignment (reference-site style, two hands):
-      //   chord hand  = the hand with the larger raw wrist x (appears on the
-      //                 left in the mirrored selfie view = usually your left hand)
-      //   volume hand = the other one, its height (wrist y) sets the volume
+      /** Indices of hands whose finger count maps to a chord pose. */
+      const posesOf = (hs: Landmark[][]): number[] =>
+        hs
+          .map((h, i) => (chordForFingers(countExtendedFingers(h)) ? i : -1))
+          .filter((i) => i >= 0);
+
+      // Role assignment (two hands in frame):
+      //   The hand that actually shows a chord pose plays chords — this avoids
+      //   silently demoting a gesturing hand to volume duty when a second hand
+      //   (or wrist) drifts into the frame. Only fallback to position when
+      //   both hands show chord poses, or neither does.
       let chordHand: Landmark[] | null = null;
       let volumeHand: Landmark[] | null = null;
+
       if (hands.length === 1) {
         chordHand = hands[0];
       } else if (hands.length >= 2) {
-        const sorted = [...hands].sort((a, b) => b[0].x - a[0].x);
-        chordHand = sorted[0];
-        volumeHand = sorted[1];
+        const mapped = posesOf(hands);
+        if (mapped.length === 1) {
+          const idx = mapped[0];
+          chordHand = hands[idx];
+          volumeHand = hands[1 - idx];
+        } else if (mapped.length === 2) {
+          // Both hands show chord poses: the one on the left of the mirrored
+          // view (larger raw wrist x, usually the left hand) keeps chords.
+          const sorted = [...hands].sort((a, b) => b[0].x - a[0].x);
+          chordHand = sorted[0];
+          volumeHand = sorted[1];
+        } else {
+          // Neither shows a chord pose: keep previous roles by wrist position.
+          const prev = chordWristRef.current;
+          if (prev) {
+            const d0 = Math.hypot(hands[0][0].x - prev.x, hands[0][0].y - prev.y);
+            const d1 = Math.hypot(hands[1][0].x - prev.x, hands[1][0].y - prev.y);
+            chordHand = d0 <= d1 ? hands[0] : hands[1];
+            volumeHand = d0 <= d1 ? hands[1] : hands[0];
+          } else {
+            chordHand = hands[0];
+            volumeHand = hands[1];
+          }
+        }
       }
+      if (chordHand) chordWristRef.current = { x: chordHand[0].x, y: chordHand[0].y };
+      else if (!hands.length) chordWristRef.current = null;
 
       if (ctx && canvas) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -301,7 +333,8 @@ export default function App() {
         streamRef.current = stream;
       }
       setCameraOn(true);
-      tracker.onResult = (result, _video, inferenceMs) => handleVision(result, inferenceMs);      tracker.onError = (message) => {
+      tracker.onResult = (result, _video, inferenceMs) => handleVision(result, inferenceMs);
+      tracker.onError = (message) => {
         if (!/closed|disposed/i.test(message)) pushLog("ERROR", `Vision: ${message}`);
       };
       tracker.start(video);
