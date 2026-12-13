@@ -225,10 +225,12 @@ export class MusicEngine {
     const velocity = 0.5;
 
     if (this.active === "Guitar") {
-      // Light strum spread, then both ring out until released.
+      // Arpeggio sweep: the voicing is plucked note by note (root, third,
+      // fifth, octave) like a harp / fingerpicking pattern, and every note
+      // keeps ringing until release.
       const t0 = Tone.now();
-      voicing.pad.forEach((note, i) => {
-        synth.triggerAttack(note, t0 + i * 0.03, velocity);
+      voicing.arp.forEach((note, i) => {
+        synth.triggerAttack(note, t0 + i * 0.09, velocity);
       });
     } else {
       synth.triggerAttack(voicing.pad, Tone.now(), velocity);

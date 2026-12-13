@@ -52,6 +52,7 @@ export default function App() {
   const lastDetectionPaint = useRef(0);
   const wantCameraRef = useRef(false);
   const volumeSmoothRef = useRef<number | null>(null);
+  const volumeHandSinceRef = useRef<number | null>(null);
   const chordHandSeenRef = useRef(0);
   const lastChordAtRef = useRef(0);
   const simReleaseTimerRef = useRef<number | null>(null);
@@ -241,10 +242,18 @@ export default function App() {
 
       const now = performance.now();
 
-      // Volume hand: map wrist y in [0.75 (low) .. 0.15 (high)] to 0-100 %,
-      // smoothed and quantised to 10 % steps before it reaches the state.
+      // Volume hand: map wrist y in [0.75 (low) .. 0.15 (high)] to 0-100 %.
+      // Guards against accidental muting:
+      //   1. the hand must be tracked continuously for VOLUME_ARM_MS before
+      //      volume updates engage (a stray half-visible detection "warms up"
+      //      silently instead of slamming the level);
+      //   2. the camera can never push volume below 10 % — buttons, keys and
+      //      the Arduino still can (intentional mute), stray hands cannot.
+      const VOLUME_ARM_MS = 400;
+      const VOLUME_FLOOR = 10;
       let volumeValue: number | null = null;
       if (volumeHand) {
+        if (volumeHandSinceRef.current == null) volumeHandSinceRef.current = now;
         const y = volumeHand[0].y;
         const clamped = Math.max(0.15, Math.min(0.75, y));
         const pct = Math.round(((0.75 - clamped) / 0.6) * 100);
@@ -252,14 +261,21 @@ export default function App() {
         volumeSmoothRef.current = prev == null ? pct : Math.round(prev * 0.5 + pct * 0.5);
         volumeValue = volumeSmoothRef.current;
 
-        const nextVol = Math.max(0, Math.min(100, Math.round(volumeSmoothRef.current / 10) * 10));
-        if (nextVol !== stateRef.current.volume) {
-          engineRef.current?.applyVolume(nextVol);
-          pushLog("CAMERA", `VOLUME,${nextVol}%`);
-          updateState({ ...stateRef.current, volume: nextVol });
+        const armed = now - volumeHandSinceRef.current >= VOLUME_ARM_MS;
+        if (armed) {
+          const nextVol = Math.max(
+            VOLUME_FLOOR,
+            Math.min(100, Math.round(volumeSmoothRef.current / 10) * 10),
+          );
+          if (nextVol !== stateRef.current.volume) {
+            engineRef.current?.applyVolume(nextVol);
+            pushLog("CAMERA", `VOLUME,${nextVol}%`);
+            updateState({ ...stateRef.current, volume: nextVol });
+          }
         }
       } else {
         volumeSmoothRef.current = null;
+        volumeHandSinceRef.current = null;
       }
 
       if (!chordHand) {
