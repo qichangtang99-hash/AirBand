@@ -61,6 +61,8 @@ export class MusicEngine {
   private active: Instrument = "Piano";
   private chord: ChordName = "C";
   private pending: ChordName | null = null;
+  /** Chord currently sounding in sustain mode, or null when silent. */
+  private sustained: ChordName | null = null;
 
   onChordCommitted: ((chord: ChordName) => void) | null = null;
 
@@ -193,36 +195,56 @@ export class MusicEngine {
 
   private playStep(time: number) {
     if (!this.started) return;
-    // Backing groove only: drums + bass. Chord voicings are NOT looped here —
-    // every chord strike is a one-shot event fired by a gesture (see strike()).
+    // Backing groove only: drums + bass. The chord voice is fully gesture
+    // driven — it sounds while the chord hand is in view (sustain mode).
     const step = this.tick % 8;
     this.tick += 1;
     this.playDrums(step, time);
   }
 
   /**
-   * One-shot chord strike fired by a gesture event. One confirmed gesture =
-   * exactly one strike, like the reference site. Guitar gets a light strum
-   * spread, everything else plays the voicing as a block.
+   * Sustain mode: strike the full chord voicing as one block and hold it.
+   * The sound keeps ringing until releaseChord() is called (hand leaves the
+   * camera). Switching chords releases the old voicing first. Re-invoking
+   * with the same chord is a no-op.
    */
-  strike() {
+  sustainChord(chord: ChordName) {
     if (!this.started) return;
     const synth = this.currentSynth();
     if (!synth) return;
-    const voicing = CHORD_VOICINGS[this.chord];
+
+    if (this.sustained === chord) {
+      this.chord = chord;
+      return;
+    }
+    if (this.sustained) synth.releaseAll();
+
+    this.sustained = chord;
+    this.chord = chord;
+    const voicing = CHORD_VOICINGS[chord];
+    const velocity = 0.5;
 
     if (this.active === "Guitar") {
+      // Light strum spread, then both ring out until released.
       const t0 = Tone.now();
       voicing.pad.forEach((note, i) => {
-        synth.triggerAttackRelease(note, "2n", t0 + i * 0.03, 0.5);
+        synth.triggerAttack(note, t0 + i * 0.03, velocity);
       });
-    } else if (this.active === "Synth") {
-      synth.triggerAttackRelease(voicing.pad, "4n", undefined, 0.5);
-    } else if (this.active === "Strings" || this.active === "Organ") {
-      synth.triggerAttackRelease(voicing.pad, "2n", undefined, 0.45);
     } else {
-      synth.triggerAttackRelease(voicing.pad, "4n", undefined, 0.5);
+      synth.triggerAttack(voicing.pad, Tone.now(), velocity);
     }
+    this.onChordCommitted?.(chord);
+  }
+
+  /** Stop the sustained chord (hand left the camera / key released). */
+  releaseChord() {
+    if (!this.sustained) return;
+    this.currentSynth()?.releaseAll();
+    this.sustained = null;
+  }
+
+  get sustainedChord(): ChordName | null {
+    return this.sustained;
   }
 
   private playDrums(step: number, time: number) {
@@ -263,20 +285,18 @@ export class MusicEngine {
   }
 
   /**
-   * Request a chord: it becomes current immediately and is struck ONCE.
-   * One gesture = one strike. The backing groove (drums/bass) is independent
-   * and follows the current chord.
+   * Request a chord: it becomes current immediately and is sustained until
+   * releaseChord(). One held gesture = one continuously sounding chord.
    */
   requestChord(chord: ChordName) {
     this.pending = null;
-    this.chord = chord;
-    this.strike();
-    this.onChordCommitted?.(chord);
+    this.sustainChord(chord);
     return { pending: false };
   }
 
   setInstrument(name: Instrument) {
     if (name === this.active) return;
+    this.releaseChord();
     const current = this.currentSynth();
     current?.releaseAll();
     this.active = name;

@@ -62,8 +62,9 @@ export function Landing({ onStart, cameraSupported, serialSupported }: Props) {
           <article className="mini">
             <h2>01 · Hands → chords & volume</h2>
             <p>
-              MediaPipe tracks 21 landmarks per hand. One confirmed pose strikes
-              the chord exactly once. A second hand shapes the volume by height.
+              MediaPipe tracks 21 landmarks per hand. A confirmed pose strikes the
+              chord and it keeps ringing while your hand stays in view. A second
+              hand shapes the volume by height.
             </p>
           </article>
           <article className="mini">

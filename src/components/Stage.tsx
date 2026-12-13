@@ -122,7 +122,9 @@ export function Stage({
                 <span style={{ width: `${progress}%` }} />
               </div>
               <p className="stage__poseText">
-                {pendingChord ? `queued ${pendingChord}` : `hold to confirm ${chord}`}
+                {detection?.committed || pendingChord
+                  ? `holding ${chord} · sounds while in view`
+                  : `hold to confirm ${chord}`}
               </p>
               {detection && detection.volumeValue != null && (
                 <span className="stage__poseVol mono">

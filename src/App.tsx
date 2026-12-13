@@ -52,6 +52,9 @@ export default function App() {
   const lastDetectionPaint = useRef(0);
   const wantCameraRef = useRef(false);
   const volumeSmoothRef = useRef<number | null>(null);
+  const chordHandSeenRef = useRef(0);
+  const lastChordAtRef = useRef(0);
+  const simReleaseTimerRef = useRef<number | null>(null);
 
   const cameraSupported = useMemo(
     () => typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia),
@@ -233,13 +236,30 @@ export default function App() {
           lastDetectionPaint.current = now;
           setDetection(null);
         }
-        return;
+      } else {
+        chordHandSeenRef.current = now;
       }
 
-      const fingers = countExtendedFingers(chordHand);
-      const chord = chordForFingers(fingers);
+      const fingers = chordHand ? countExtendedFingers(chordHand) : 0;
+      const chord = chordHand ? chordForFingers(fingers) : null;
+      if (chord) lastChordAtRef.current = now;
       const stability = stabilizerRef.current.update(chord, now);
       const gesture = result.gestures?.[0]?.[0];
+
+      // Sustain release: when a mapped pose or the hand itself disappears for
+      // longer than the grace window, stop the ringing chord.
+      const graceMs = 400;
+      const engine = engineRef.current;
+      if (
+        engine?.sustainedChord &&
+        (chord === null || now - chordHandSeenRef.current > graceMs) &&
+        now - lastChordAtRef.current > graceMs
+      ) {
+        engine.releaseChord();
+        pushLog("CAMERA", "CHORD,RELEASE");
+      }
+
+      if (!chordHand) return;
 
       if (now - lastDetectionPaint.current > 70 || stability.committed) {
         lastDetectionPaint.current = now;
@@ -388,7 +408,25 @@ export default function App() {
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+
+    // Sustain mode: number keys behave like piano keys — press to sound,
+    // release to stop.
+    const onKeyUp = (event: KeyboardEvent) => {
+      const chordByDigit: Record<string, ChordName> = {
+        Digit1: "C",
+        Digit2: "G",
+        Digit3: "Am",
+        Digit4: "F",
+      };
+      if (chordByDigit[event.code]) {
+        engineRef.current?.releaseChord();
+      }
+    };
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, [applyCommand, commitChord, pushLog, started]);
 
   useEffect(() => {
@@ -423,6 +461,19 @@ export default function App() {
 
   const getWaveform = useCallback(() => engineRef.current?.getWaveform() ?? null, []);
   const getLevel = useCallback(() => engineRef.current?.getLevel() ?? 0, []);
+
+  // Simulator chord buttons sound the sustained chord, then auto-release after
+  // a short ring so a click equals a brief press of a piano key.
+  const simChordPress = useCallback(
+    (chord: ChordName) => {
+      commitChord(chord, "sim");
+      if (simReleaseTimerRef.current) window.clearTimeout(simReleaseTimerRef.current);
+      simReleaseTimerRef.current = window.setTimeout(() => {
+        engineRef.current?.releaseChord();
+      }, 1500);
+    },
+    [commitChord],
+  );
 
   if (!started) {
     return (
@@ -532,7 +583,7 @@ export default function App() {
             pushLog("RX", command);
             applyCommand(command);
           }}
-          onChord={(chord) => commitChord(chord, "sim")}
+          onChord={simChordPress}
           holdMs={holdMs}
           onHoldMs={setHoldMs}
           onReset={resetSession}

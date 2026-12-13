@@ -114,8 +114,11 @@ export class PoseStabilizer {
 
   update(chord: ChordName | null, now: number): StabilityResult {
     if (!chord) {
+      // Hand withdrawn (or unmapped pose): re-arm so the same chord can be
+      // triggered again once the hand comes back.
       this.candidate = null;
       this.candidateSince = 0;
+      this.lastCommitted = null;
       return { committed: false, progress: 0, elapsedMs: 0 };
     }
 
