@@ -144,10 +144,28 @@ export default function App() {
         setArduinoNote("Arduino ready · OLED listening for STATE");
         return;
       }
+      if (parsed.type === "volume") {
+        pushLog("RX", `VOLUME,${parsed.value}`);
+        const previous = stateRef.current;
+        if (parsed.value !== previous.volume) {
+          engineRef.current?.applyVolume(parsed.value);
+          updateState({ ...previous, volume: parsed.value });
+        }
+        return;
+      }
+      if (parsed.type === "bpm") {
+        pushLog("RX", `BPM,${parsed.value}`);
+        const previous = stateRef.current;
+        if (parsed.value !== previous.bpm) {
+          engineRef.current?.setBpm(parsed.value);
+          updateState({ ...previous, bpm: parsed.value });
+        }
+        return;
+      }
       pushLog("RX", parsed.command);
       applyCommand(parsed.command);
     },
-    [applyCommand, pushLog],
+    [applyCommand, pushLog, updateState],
   );
 
   const connectSerial = useCallback(async () => {

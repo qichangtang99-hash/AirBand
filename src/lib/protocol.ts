@@ -6,12 +6,17 @@ import {
 } from "../types";
 
 /**
- * AirBand Serial Protocol v1.0
+ * AirBand Serial Protocol v1.1
  * ----------------------------
  * Transport : USB CDC serial, 115200 baud, ASCII text, '\n' terminated
  * Arduino → web : INSTRUMENT,NEXT | INSTRUMENT,PREV | VOLUME,UP | VOLUME,DOWN
- *                 BPM,UP | BPM,DOWN | PLAY,TOGGLE | READY
- * web → Arduino : STATE,<INSTRUMENT>,<CHORD>,<BPM>,<PLAYING|PAUSED>
+ *                 VOLUME,<0-100> | BPM,UP | BPM,DOWN | BPM,<40-180>
+ *                 PLAY,TOGGLE | READY
+ * web → Arduino : STATE,<INSTRUMENT>,<CHORD>,<BPM>,<PLAYING|PAUSED>,<VOLUME>
+ *
+ * v1.1 adds absolute values (VOLUME,<n> / BPM,<n>) for the analog
+ * potentiometer and appends the volume to the STATE echo so the OLED can
+ * mirror camera-driven changes. The step commands of v1.0 still work.
  *
  * The protocol is intentionally tiny and human readable so both halves of the
  * project can be developed and debugged independently (Serial Monitor on the
@@ -37,6 +42,8 @@ const HARDWARE_COMMAND_SET = new Set<string>(HARDWARE_COMMANDS);
 export type ParsedLine =
   | { type: "ready" }
   | { type: "command"; command: HardwareCommand }
+  | { type: "volume"; value: number }
+  | { type: "bpm"; value: number }
   | { type: "noise"; text: string };
 
 export function parseArduinoLine(rawLine: string): ParsedLine {
@@ -45,6 +52,17 @@ export function parseArduinoLine(rawLine: string): ParsedLine {
 
   const upper = line.toUpperCase();
   if (upper === "READY") return { type: "ready" };
+
+  // Absolute values from the analog controls: VOLUME,55 / BPM,120
+  const numeric = /^(VOLUME|BPM),(\d{1,3})$/.exec(upper);
+  if (numeric) {
+    const value = Number(numeric[2]);
+    if (numeric[1] === "VOLUME") {
+      return { type: "volume", value: Math.max(0, Math.min(100, value)) };
+    }
+    return { type: "bpm", value: Math.max(40, Math.min(180, value)) };
+  }
+
   if (HARDWARE_COMMAND_SET.has(upper)) {
     return { type: "command", command: upper as HardwareCommand };
   }
@@ -67,6 +85,7 @@ export function serializeState(state: MusicState): string {
     state.chord,
     String(Math.round(state.bpm)),
     state.playing ? "PLAYING" : "PAUSED",
+    String(Math.round(state.volume)),
   ].join(",");
 }
 

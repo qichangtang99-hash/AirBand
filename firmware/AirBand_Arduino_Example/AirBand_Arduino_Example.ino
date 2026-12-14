@@ -1,6 +1,11 @@
 /*
  * AirBand — Arduino firmware reference (Protocol v1.0)
  * ---------------------------------------------------
+ * NOTE: this shrinking sketch is kept only as a minimal protocol demo
+ * (serial keys + STATE parser). The production firmware for the actual
+ * hardware - APDS-9960 gestures, B10K volume pot, WS2812B ring, OLED - lives
+ * in ../AirBand_UNO/AirBand_UNO.ino and is the one to flash for the demo.
+ *
  * This sketch is the hardware half of the AirBand contract. It is deliberately
  * small: read a gesture once, filter it, print ONE line, then keep looping.
  * The web app owns the music; the Arduino owns the sensing and the physical

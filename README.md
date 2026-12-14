@@ -3,10 +3,10 @@ AIGC:
   ContentProducer: '001191110102MAD55U9H0F10002'
   ContentPropagator: '001191110102MAD55U9H0F10002'
   Label: '1'
-  ProduceID: '06031f8a-91a5-446e-8726-c20c0745b331'
-  PropagateID: '06031f8a-91a5-446e-8726-c20c0745b331'
-  ReservedCode1: '1d347b27-3444-4bba-af2e-98b95bbeb063'
-  ReservedCode2: '1d347b27-3444-4bba-af2e-98b95bbeb063'
+  ProduceID: '0dbc3909-b017-4e1e-8f88-b8a3748d8e0b'
+  PropagateID: '0dbc3909-b017-4e1e-8f88-b8a3748d8e0b'
+  ReservedCode1: '7fdb5e7a-ba60-486f-adaa-f0a59800fcba'
+  ReservedCode2: '7fdb5e7a-ba60-486f-adaa-f0a59800fcba'
 ---
 
 # AirBand
@@ -35,7 +35,7 @@ The project has two independent halves that meet at a documented serial contract
 ```
 
 * **Camera → chords** (this repo): 1 finger = C, 2 = G, 3 = Am, open hand = F.
-* **Sensor → instruments** (partner's firmware): left / right = previous / next instrument, up / down = volume, wave = play / pause.
+* **Sensor → instruments** (partner's firmware): swipe right / left = next / previous instrument, swipe up = play, swipe down = pause, potentiometer = volume. The 12-LED ring and OLED mirror whatever the web app is playing.
 * Both inputs feed one music state machine, so a chord change requested while playing is queued and lands on the **next bar line** instead of cutting the groove.
 
 The full contract is in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
@@ -112,9 +112,11 @@ public/
   mediapipe/wasm/         MediaPipe runtime (local copy)
   models/gesture_recognizer.task
 firmware/
-  AirBand_Arduino_Example/  reference sketch implementing the protocol
+  AirBand_UNO/            production sketch (UNO + APDS-9960 + pot + ring + OLED)
+  libraries/              the three libraries it needs, ready to copy into Arduino/libraries
+  AirBand_Arduino_Example/  minimal protocol-only sketch (superseded by AirBand_UNO)
 docs/
-  PROTOCOL.md             the contract both halves must follow
+  PROTOCOL.md             the contract both halves must follow (v1.1)
 ```
 
 ## Troubleshooting
@@ -157,8 +159,8 @@ Serial: [Web Serial API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Se
 
 - `npm install && npm run dev` 即可本地运行；摄像头和弦 + 模拟器 + 串口三套输入共用一套音乐状态机。
 - 手势：1 指 C、2 指 G、3 指 Am、张开手掌 F；需要稳定保持约 220 ms 才确认，避免抖动误触。
-- 硬件接口：115200 波特率、ASCII 文本、`\n` 结尾；Arduino 发 `INSTRUMENT,NEXT` 等指令，网页回 `STATE,PIANO,C,90,PLAYING`。详见 `docs/PROTOCOL.md`。
-- 搭档的 Arduino 可以直接从 `firmware/AirBand_Arduino_Example` 开始改，默认用串口键入字母模拟手势，接上 PAJ7620U2 后把 `USE_PAJ7620` 改为 1。
+- 硬件接口：115200 波特率、ASCII 文本、`\n` 结尾；Arduino 发 `INSTRUMENT,NEXT`、`VOLUME,55` 等指令，网页回 `STATE,PIANO,C,90,PLAYING,55`。详见 `docs/PROTOCOL.md`。
+- 搭档直接烧 `firmware/AirBand_UNO/AirBand_UNO.ino`，接线与装库步骤见同目录 `README.md`。
 - 部署：推到 GitHub，仓库 Settings → Pages 选择 GitHub Actions，即可得到 https 地址（摄像头与串口都需要 https 或 localhost）。
 
 > AI生成
