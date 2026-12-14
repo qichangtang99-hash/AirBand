@@ -6,3 +6,5 @@ dist-ssr
 .vite
 npm-debug.log*
 Thumbs.db
+
+~$*.docx
