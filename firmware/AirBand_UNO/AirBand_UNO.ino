@@ -109,6 +109,7 @@ const int PROX_AWAY_THRESHOLD = 70;        // drop below before the next hold fi
 const uint32_t PROX_HOLD_MS = 250;         // hover must last this long
 const uint32_t PROX_REARM_MS = 150;        // hand away this long re-arms the sensor
 const uint32_t PROX_GESTURE_GAP_MS = 600;  // recent swipes suppress the hover
+const uint32_t PROX_POLL_MS = 120;         // proximity polls are throttled (shared photodiodes)
 
 // ------------------------------------------------------------- palettes ----
 struct Rgb {
@@ -337,23 +338,36 @@ void pollGesture() {
   }
 }
 
-// Palm hold = play/pause. The proximity engine also reacts to a hand flying
-// past, so a hover only counts when it is sustained AND no swipe was seen
-// recently; the hand must move away again before the next hold can fire.
+// Palm hold = play/pause. The gesture engine and the proximity engine share
+// the same photodiodes on the APDS-9960 and cannot run at the same time, so
+// the proximity poll is throttled and yields completely for a while after any
+// swipe. Without this the constant proximity reads starve the gesture FIFO
+// and swipes stop being recognised.
 void pollProximity() {
   static bool armed = true;
   static uint32_t nearSince = 0;
   static uint32_t awaySince = 0;
+  static uint32_t lastPoll = 0;
 
-  if (!apdsOk || !APDS.proximityAvailable()) return;
+  if (!apdsOk) return;
+
+  const uint32_t now = millis();
+  if (now - lastPoll < PROX_POLL_MS) return;  // throttle: leave time for gestures
+  lastPoll = now;
+
+  if (now - lastGestureAt < PROX_GESTURE_GAP_MS) {
+    // A swipe just happened or a hand is moving: give the gesture engine the
+    // chip to itself until things calm down again.
+    nearSince = 0;
+    return;
+  }
+
+  if (!APDS.proximityAvailable()) return;
   const int level = APDS.readProximity();
   if (level < 0) return;
-  const uint32_t now = millis();
 
   if (armed) {
-    if (now - lastGestureAt < PROX_GESTURE_GAP_MS) {
-      nearSince = 0;  // a swipe just flew past; this bump is not a hover
-    } else if (level >= PROX_NEAR_THRESHOLD) {
+    if (level >= PROX_NEAR_THRESHOLD) {
       if (nearSince == 0) nearSince = now;
       if (now - nearSince >= PROX_HOLD_MS && emitGesture("HOLD", "PLAY,TOGGLE")) {
         web.playing = !web.playing;
@@ -553,8 +567,14 @@ void setup() {
     if (APDS.begin()) apdsOk = true;
     else delay(200);
   }
-  if (apdsOk) APDS.setGestureSensitivity(95);
-  else Serial.println("ERROR,APDS9960_NOT_FOUND");
+  if (apdsOk) {
+    // Full LED drive: the gesture engine sees further and reacts faster,
+    // which is what makes the four swipes feel crisp.
+    APDS.setLEDBoost(3);
+    APDS.setGestureSensitivity(100);
+  } else {
+    Serial.println("ERROR,APDS9960_NOT_FOUND");
+  }
 
   sendLine("READY");
 }
