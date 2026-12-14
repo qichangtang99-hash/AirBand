@@ -168,21 +168,23 @@ int8_t chordIndex(const char* name) {
   return -1;
 }
 
-// STATE,PIANO,C,90,PLAYING,55   (volume is optional for v1.0 compatibility)
+// STATE,PIANO,C,90,PLAYING,55
+// fields[0]=instrument [1]=chord [2]=bpm [3]=playback [4]=volume (v1.1).
+// A v1.0 line has no volume field; it stays valid and keeps the old level.
 void parseStateLine(char* line) {
-  char* fields[6];
+  char* fields[5];
   uint8_t count = 0;
 
   char* cursor = line + 6;  // skip "STATE,"
   fields[count++] = cursor;
-  while (*cursor && count < 6) {
+  while (*cursor && count < 5) {
     if (*cursor == ',') {
       *cursor = '\0';
       fields[count++] = cursor + 1;
     }
     cursor++;
   }
-  if (count < 5) return;
+  if (count < 4) return;
 
   const int8_t inst = instrumentIndex(fields[0]);
   const int8_t chord = chordIndex(fields[1]);
@@ -196,7 +198,7 @@ void parseStateLine(char* line) {
   web.chord[sizeof(web.chord) - 1] = '\0';
   web.bpm = (uint8_t)constrain(atoi(fields[2]), 40, 180);
   web.playing = strcmp(fields[3], "PLAYING") == 0;
-  if (count >= 6) web.volume = (uint8_t)constrain(atoi(fields[4]), 0, 100);
+  if (count >= 5) web.volume = (uint8_t)constrain(atoi(fields[4]), 0, 100);
   web.valid = true;
   stateSeen = true;
 
