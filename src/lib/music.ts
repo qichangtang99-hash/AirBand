@@ -402,6 +402,18 @@ export class MusicEngine {
 
   async play() {
     if (!this.started) await this.start();
+    // Autoplay policy: the AudioContext is only unlocked by a real user
+    // gesture. Camera/serial driven play() calls are program events, so if
+    // the context is still suspended the Transport loop keeps "playing"
+    // silently - no drums, no ring sync. Always try to resume it first.
+    const context = Tone.getContext();
+    if (context.state !== "running") {
+      try {
+        await context.resume();
+      } catch {
+        /* stays suspended until a real click/keypress arrives */
+      }
+    }
     const transport = Tone.getTransport();
     if (transport.state !== "started") transport.start();
     this.state.playing = true;
@@ -429,6 +441,13 @@ export class MusicEngine {
   /** Exposed for the on-page diagnostics and for manual smoke tests. */
   contextState(): string {
     return Tone.getContext().state;
+  }
+
+  /** Best-effort audio unlock for user gestures (click/keydown anywhere). */
+  unlockAudio() {
+    if (!this.started) return;
+    const context = Tone.getContext();
+    if (context.state === "suspended") void context.resume();
   }
 
   dispose() {

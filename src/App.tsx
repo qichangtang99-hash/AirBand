@@ -447,10 +447,24 @@ export default function App() {
 
   useEffect(() => {
     if (!started) return;
+    // Any real user gesture unlocks audio; camera/serial play() calls are
+    // program events the browser refuses to start audio with (autoplay policy).
+    const unlock = () => engineRef.current?.unlockAudio();
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, [started]);
+
+  useEffect(() => {
+    if (!started) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      engineRef.current?.unlockAudio();
 
       const chordByDigit: Record<string, ChordName> = {
         Digit1: "C",
