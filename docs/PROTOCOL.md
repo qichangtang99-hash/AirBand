@@ -3,13 +3,13 @@ AIGC:
   ContentProducer: '001191110102MAD55U9H0F10002'
   ContentPropagator: '001191110102MAD55U9H0F10002'
   Label: '1'
-  ProduceID: '8abc3a72-a3ea-442a-a8c1-74bf87e31907'
-  PropagateID: '8abc3a72-a3ea-442a-a8c1-74bf87e31907'
-  ReservedCode1: 'd815fab2-96e7-4f89-aa15-3e86927d4423'
-  ReservedCode2: 'd815fab2-96e7-4f89-aa15-3e86927d4423'
+  ProduceID: '1d2480c2-e056-4a46-af52-4ba97c1e3d1f'
+  PropagateID: '1d2480c2-e056-4a46-af52-4ba97c1e3d1f'
+  ReservedCode1: '7fb6365b-6f0d-4c9f-9b71-810f6053cbf0'
+  ReservedCode2: '7fb6365b-6f0d-4c9f-9b71-810f6053cbf0'
 ---
 
-# AirBand Serial Protocol v1.2
+# AirBand Serial Protocol v1.3
 
 The contract between the Arduino subsystem (sensor + OLED + LEDs) and the AirBand web
 application. Both sides can be developed and tested independently as long as they follow
@@ -47,6 +47,8 @@ One gesture produces exactly one line.
 | `BPM,DOWN` | −5 BPM (min 40) | — |
 | `BPM,<40-180>` | absolute tempo, e.g. `BPM,120` | analog potentiometer (tempo role) |
 | `PLAY,TOGGLE` | start / pause the groove | palm hold over the APDS sensor |
+| `NOTE,<1-7>` | start sounding that scale degree (do..ti, v1.3) | membrane keyboard keys 1-7, held |
+| `NOTEOFF,<1-7>` | stop sounding that degree (v1.3) | keyboard key released |
 | `READY` | sent once after boot; web logs it and shows "Arduino ready" | — |
 
 Rules for the firmware:
@@ -54,6 +56,7 @@ Rules for the firmware:
 * Send **upper-case** exactly as written above. The web parser upper-cases defensively, but do not rely on it.
 * Send a command **once per gesture**. Debounce inside the firmware (the reference sketch uses a 550 ms cooldown plus a 900 ms same-gesture lockout).
 * Analog sources (potentiometer) must rate-limit themselves: send only when the value moved by at least 2 points and at most one line per ~120 ms.
+* Keyboard notes are **event pairs**: `NOTE,<n>` on press, `NOTEOFF,<n>` on release. The web engine keeps each note ringing independently, so notes and camera-driven chords never block each other.
 * Never send more than ~10 lines per second.
 * Unknown lines are ignored by the web app and shown in the monitor as `(unparsed)` — useful while debugging, but the demo should be clean.
 
@@ -160,5 +163,9 @@ and a 5-field `STATE` line is still accepted by the v1.1 firmware.
 
 v1.2 (2026-12-14): added `INSTRUMENT,<NAME>` so the four gesture slots select four
 specific instruments directly (the fifth stays web/simulator-only).
+
+v1.3 (2026-12-14): added `NOTE,<1-7>` / `NOTEOFF,<1-7>` from the 4x4 membrane
+keyboard; single notes layer over camera-driven chords on a dedicated synth voice.
+Gesture slots remapped: left=PIANO right=GUITAR up=STRINGS down=ORGAN.
 
 > AI生成
