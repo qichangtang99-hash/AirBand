@@ -3,13 +3,13 @@ AIGC:
   ContentProducer: '001191110102MAD55U9H0F10002'
   ContentPropagator: '001191110102MAD55U9H0F10002'
   Label: '1'
-  ProduceID: '02ef4e01-7182-4a07-9c8f-e5d07fb6a150'
-  PropagateID: '02ef4e01-7182-4a07-9c8f-e5d07fb6a150'
-  ReservedCode1: '1e6318d7-f3ad-4501-a60e-6564e519418e'
-  ReservedCode2: '1e6318d7-f3ad-4501-a60e-6564e519418e'
+  ProduceID: '8abc3a72-a3ea-442a-a8c1-74bf87e31907'
+  PropagateID: '8abc3a72-a3ea-442a-a8c1-74bf87e31907'
+  ReservedCode1: 'd815fab2-96e7-4f89-aa15-3e86927d4423'
+  ReservedCode2: 'd815fab2-96e7-4f89-aa15-3e86927d4423'
 ---
 
-# AirBand Serial Protocol v1.1
+# AirBand Serial Protocol v1.2
 
 The contract between the Arduino subsystem (sensor + OLED + LEDs) and the AirBand web
 application. Both sides can be developed and tested independently as long as they follow
@@ -37,15 +37,16 @@ One gesture produces exactly one line.
 
 | Line | Meaning on the web app | Typical gesture |
 | --- | --- | --- |
-| `INSTRUMENT,NEXT` | next instrument (wraps Piano→…→Organ→Piano) | swipe right |
-| `INSTRUMENT,PREV` | previous instrument | swipe left |
-| `VOLUME,UP` | +10 % (max 100) | swipe up (v1.0 style) |
-| `VOLUME,DOWN` | −10 % (min 0) | swipe down (v1.0 style) |
-| `VOLUME,<0-100>` | absolute level, e.g. `VOLUME,55` | analog potentiometer |
-| `BPM,UP` | +5 BPM (max 180) | clockwise |
-| `BPM,DOWN` | −5 BPM (min 40) | counter-clockwise |
-| `BPM,<40-180>` | absolute tempo, e.g. `BPM,120` | optional analog control |
-| `PLAY,TOGGLE` | start / pause the groove | wave |
+| `INSTRUMENT,<NAME>` | select that instrument directly, e.g. `INSTRUMENT,GUITAR` (v1.2) | one swipe per instrument slot |
+| `INSTRUMENT,NEXT` | next instrument (wraps Piano→…→Organ→Piano) | — |
+| `INSTRUMENT,PREV` | previous instrument | — |
+| `VOLUME,UP` | +10 % (max 100) | — |
+| `VOLUME,DOWN` | −10 % (min 0) | — |
+| `VOLUME,<0-100>` | absolute level, e.g. `VOLUME,55` | analog potentiometer (volume role) |
+| `BPM,UP` | +5 BPM (max 180) | — |
+| `BPM,DOWN` | −5 BPM (min 40) | — |
+| `BPM,<40-180>` | absolute tempo, e.g. `BPM,120` | analog potentiometer (tempo role) |
+| `PLAY,TOGGLE` | start / pause the groove | palm hold over the APDS sensor |
 | `READY` | sent once after boot; web logs it and shows "Arduino ready" | — |
 
 Rules for the firmware:
@@ -149,12 +150,15 @@ s  -> print current STATE snapshot
 
 ## 7. Versioning
 
-Protocol version is carried in the UI footer (`protocol v1.1`). Any breaking change —
+Protocol version is carried in the UI footer (`protocol v1.2`). Any breaking change —
 new fields, renamed commands — bumps the minor version and is announced to both members
 before firmware is re-flashed.
 
 v1.1 (2026-12-14): added absolute `VOLUME,<n>` / `BPM,<n>` commands for the analog
 potentiometer and appended the volume to the `STATE` echo. Step commands are unchanged,
 and a 5-field `STATE` line is still accepted by the v1.1 firmware.
+
+v1.2 (2026-12-14): added `INSTRUMENT,<NAME>` so the four gesture slots select four
+specific instruments directly (the fifth stays web/simulator-only).
 
 > AI生成

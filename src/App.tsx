@@ -144,6 +144,15 @@ export default function App() {
         setArduinoNote("Arduino ready · OLED listening for STATE");
         return;
       }
+      if (parsed.type === "instrument") {
+        pushLog("RX", `INSTRUMENT,${INSTRUMENTS[parsed.index]}`);
+        const previous = stateRef.current;
+        if (parsed.index !== previous.instrumentIndex) {
+          engineRef.current?.setInstrument(INSTRUMENTS[parsed.index]);
+          updateState({ ...previous, instrumentIndex: parsed.index });
+        }
+        return;
+      }
       if (parsed.type === "volume") {
         pushLog("RX", `VOLUME,${parsed.value}`);
         const previous = stateRef.current;

@@ -6,17 +6,20 @@ import {
 } from "../types";
 
 /**
- * AirBand Serial Protocol v1.1
+ * AirBand Serial Protocol v1.2
  * ----------------------------
  * Transport : USB CDC serial, 115200 baud, ASCII text, '\n' terminated
- * Arduino → web : INSTRUMENT,NEXT | INSTRUMENT,PREV | VOLUME,UP | VOLUME,DOWN
- *                 VOLUME,<0-100> | BPM,UP | BPM,DOWN | BPM,<40-180>
+ * Arduino → web : INSTRUMENT,NEXT | INSTRUMENT,PREV | INSTRUMENT,<NAME>
+ *                 VOLUME,UP | VOLUME,DOWN | VOLUME,<0-100>
+ *                 BPM,UP | BPM,DOWN | BPM,<40-180>
  *                 PLAY,TOGGLE | READY
  * web → Arduino : STATE,<INSTRUMENT>,<CHORD>,<BPM>,<PLAYING|PAUSED>,<VOLUME>
  *
- * v1.1 adds absolute values (VOLUME,<n> / BPM,<n>) for the analog
- * potentiometer and appends the volume to the STATE echo so the OLED can
- * mirror camera-driven changes. The step commands of v1.0 still work.
+ * v1.1 added absolute values (VOLUME,<n> / BPM,<n>) for the analog
+ * potentiometer and appended the volume to the STATE echo so the OLED can
+ * mirror camera-driven changes.
+ * v1.2 adds INSTRUMENT,<NAME> so the four gesture slots can select four
+ * specific instruments directly (the fifth stays web/simulator-only).
  *
  * The protocol is intentionally tiny and human readable so both halves of the
  * project can be developed and debugged independently (Serial Monitor on the
@@ -42,6 +45,7 @@ const HARDWARE_COMMAND_SET = new Set<string>(HARDWARE_COMMANDS);
 export type ParsedLine =
   | { type: "ready" }
   | { type: "command"; command: HardwareCommand }
+  | { type: "instrument"; index: number }
   | { type: "volume"; value: number }
   | { type: "bpm"; value: number }
   | { type: "noise"; text: string };
@@ -52,6 +56,15 @@ export function parseArduinoLine(rawLine: string): ParsedLine {
 
   const upper = line.toUpperCase();
   if (upper === "READY") return { type: "ready" };
+
+  // Direct instrument selection: INSTRUMENT,GUITAR (protocol v1.2)
+  const instrument = /^INSTRUMENT,([A-Z]+)$/.exec(upper);
+  if (instrument) {
+    const index = INSTRUMENTS.findIndex(
+      (name) => name.toUpperCase() === instrument[1],
+    );
+    if (index >= 0) return { type: "instrument", index };
+  }
 
   // Absolute values from the analog controls: VOLUME,55 / BPM,120
   const numeric = /^(VOLUME|BPM),(\d{1,3})$/.exec(upper);

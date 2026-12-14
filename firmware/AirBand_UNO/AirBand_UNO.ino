@@ -1,5 +1,5 @@
 /*
- * AirBand - Arduino UNO firmware (serial protocol v1.1)
+ * AirBand - Arduino UNO firmware (serial protocol v1.2)
  * =====================================================
  * Hardware half of the AirBand instrument. The Arduino only senses and shows
  * state; every sound is rendered by the web app, which talks to this sketch
@@ -7,8 +7,8 @@
  *
  * Hardware
  *  - APDS-9960 gesture / proximity module (I2C)
- *  - B10K potentiometer (analog volume; see POT_ROLE_VOLUME for BPM)
- *  - 12-LED WS2812B ring (status colours + volume arc)
+ *  - B10K potentiometer (analog tempo by default; see POT_ROLE_VOLUME)
+ *  - 12-LED WS2812B ring (status colours, volume arc, beat ambience)
  *  - 0.96" SSD1306 OLED (I2C, address 0x3C)
  *
  * Wiring (Arduino UNO, ATmega328P @ 16 MHz)
@@ -28,12 +28,14 @@
  *   U8glib             course-pack copy
  *   Adafruit_NeoPixel  bundled copy
  *
- * Gesture mapping
- *   swipe right  -> INSTRUMENT,NEXT
- *   swipe left   -> INSTRUMENT,PREV
- *   swipe up     -> PLAY,TOGGLE while paused  (raise hand to start)
- *   swipe down   -> PLAY,TOGGLE while playing (lower hand to stop)
- *   pot rotation -> VOLUME,<0-100>            (absolute value)
+ * Gesture mapping (protocol v1.2)
+ *   swipe left   -> INSTRUMENT,PIANO
+ *   swipe right  -> INSTRUMENT,GUITAR
+ *   swipe up     -> INSTRUMENT,SYNTH
+ *   swipe down   -> INSTRUMENT,STRINGS
+ *   palm hold    -> PLAY,TOGGLE  (hover ~5 cm for 250 ms)
+ *   pot rotation -> BPM,<40-180> (set POT_ROLE_VOLUME to 1 for volume)
+ * Organ stays selectable from the web app only.
  *
  * The web app echoes after every change:
  *   STATE,<INSTRUMENT>,<CHORD>,<BPM>,<PLAYING|PAUSED>,<VOLUME>
@@ -44,6 +46,7 @@
  *   n / p  INSTRUMENT,NEXT / PREV      + / -  VOLUME,UP / DOWN
  *   t      PLAY,TOGGLE                 r      re-send READY
  *   s      dump the last STATE received
+ *   x      one raw proximity sample (palm-hold calibration)
  */
 
 #include <Wire.h>
@@ -52,8 +55,8 @@
 #define USE_OLED 1
 #define USE_RING 1
 
-// Set to 0 to let the pot drive BPM,<40-180> instead of the volume.
-#define POT_ROLE_VOLUME 1
+// Default: the pot drives BPM,<40-180> (absolute). Set to 1 for volume.
+#define POT_ROLE_VOLUME 0
 
 #if USE_RING
 #include <Adafruit_NeoPixel.h>
@@ -76,6 +79,13 @@ const uint8_t POT_CHANGE_MIN = 2;          // percent points before a line is se
 const uint32_t CHORD_FLASH_MS = 420;       // ring flash after a chord change
 const uint32_t RING_PERIOD_MS = 40;        // ~25 fps is plenty for 12 LEDs
 const uint32_t OLED_PERIOD_MS = 200;       // a U8glib page render costs ~60 ms
+
+// Palm-hold play/pause (proximity engine, 0..255, higher = closer)
+const int PROX_NEAR_THRESHOLD = 140;       // >= this counts as hovering
+const int PROX_AWAY_THRESHOLD = 70;        // drop below before the next hold fires
+const uint32_t PROX_HOLD_MS = 250;         // hover must last this long
+const uint32_t PROX_REARM_MS = 150;        // hand away this long re-arms the sensor
+const uint32_t PROX_GESTURE_GAP_MS = 600;  // recent swipes suppress the hover
 
 // ------------------------------------------------------------- palettes ----
 struct Rgb {
@@ -100,7 +110,7 @@ const Rgb CHORD_COLORS[] = {
 const char* const INSTRUMENT_NAMES[] = { "PIANO", "GUITAR", "SYNTH", "STRINGS", "ORGAN" };
 const char* const CHORD_NAMES[] = { "C", "G", "Am", "F" };
 
-const uint8_t RING_CAP = 45;  // 12 LEDs must stay well inside the USB current budget
+const uint8_t RING_CAP = 70;  // 12 LEDs stay inside the USB budget even fully lit
 
 // ---------------------------------------------------------------- objects ---
 #if USE_RING
@@ -222,6 +232,13 @@ void handleTestKey(char c) {
       }
       break;
     case 'r': sendLine("READY"); break;
+    case 'x': {
+      // Raw proximity sample, for calibrating PROX_NEAR_THRESHOLD
+      const int sample = apdsOk && APDS.proximityAvailable() ? APDS.readProximity() : -1;
+      Serial.print("PROX,");
+      Serial.println(sample);
+      break;
+    }
     case 's':
       Serial.print("STATE,");
       Serial.print(web.instrument);
@@ -259,27 +276,67 @@ void pollSerial() {
 }
 
 // ---------------------------------------------------------------- gestures ---
+// One gesture = one instrument slot, sent as an absolute INSTRUMENT,<NAME>.
+bool selectInstrument(uint8_t index) {
+  char line[24];
+  snprintf(line, sizeof(line), "INSTRUMENT,%s", INSTRUMENT_NAMES[index]);
+  if (!emitGesture(INSTRUMENT_NAMES[index], line)) return false;
+
+  // Optimistic local echo so the OLED also updates when the web is offline.
+  strncpy(web.instrument, INSTRUMENT_NAMES[index], sizeof(web.instrument) - 1);
+  web.instrument[sizeof(web.instrument) - 1] = '\0';
+  web.valid = true;
+  oledDirty = true;
+  return true;
+}
+
 void pollGesture() {
   if (!apdsOk || !APDS.gestureAvailable()) return;
 
   switch (APDS.readGesture()) {
-    case GESTURE_RIGHT: emitGesture("RIGHT", "INSTRUMENT,NEXT"); break;
-    case GESTURE_LEFT: emitGesture("LEFT", "INSTRUMENT,PREV"); break;
-    case GESTURE_UP:
-      // Raise the hand to start; nothing happens while already playing, so a
-      // stray upward swipe can never stop the groove.
-      if (!web.playing && emitGesture("UP", "PLAY,TOGGLE")) {
-        web.playing = true;
-        oledDirty = true;
-      }
-      break;
-    case GESTURE_DOWN:
-      if (web.playing && emitGesture("DOWN", "PLAY,TOGGLE")) {
-        web.playing = false;
-        oledDirty = true;
-      }
-      break;
+    case GESTURE_LEFT: selectInstrument(0); break;   // Piano
+    case GESTURE_RIGHT: selectInstrument(1); break;  // Guitar
+    case GESTURE_UP: selectInstrument(2); break;     // Synth
+    case GESTURE_DOWN: selectInstrument(3); break;   // Strings
     default: break;
+  }
+}
+
+// Palm hold = play/pause. The proximity engine also reacts to a hand flying
+// past, so a hover only counts when it is sustained AND no swipe was seen
+// recently; the hand must move away again before the next hold can fire.
+void pollProximity() {
+  static bool armed = true;
+  static uint32_t nearSince = 0;
+  static uint32_t awaySince = 0;
+
+  if (!apdsOk || !APDS.proximityAvailable()) return;
+  const int level = APDS.readProximity();
+  if (level < 0) return;
+  const uint32_t now = millis();
+
+  if (armed) {
+    if (now - lastGestureAt < PROX_GESTURE_GAP_MS) {
+      nearSince = 0;  // a swipe just flew past; this bump is not a hover
+    } else if (level >= PROX_NEAR_THRESHOLD) {
+      if (nearSince == 0) nearSince = now;
+      if (now - nearSince >= PROX_HOLD_MS && emitGesture("HOLD", "PLAY,TOGGLE")) {
+        web.playing = !web.playing;
+        oledDirty = true;
+        armed = false;
+        nearSince = 0;
+      }
+    } else {
+      nearSince = 0;
+    }
+  } else if (level <= PROX_AWAY_THRESHOLD) {
+    if (awaySince == 0) awaySince = now;
+    if (now - awaySince >= PROX_REARM_MS) {
+      armed = true;
+      awaySince = 0;
+    }
+  } else {
+    awaySince = 0;
   }
 }
 
@@ -337,11 +394,13 @@ uint8_t scale8(uint8_t value, uint8_t level) {
   return (uint16_t)value * level / 255;
 }
 
-// 1.4 s breathing triangle, level 16..30, while the groove plays.
-uint8_t pulseLevel(uint32_t now) {
-  const uint16_t phase = (now / 7) % 200;
-  const uint16_t tri = phase < 100 ? phase : 200 - phase;
-  return (uint8_t)(16 + tri * 14 / 100);
+// Beat flash while the groove plays: one bright pulse per beat, period taken
+// from the echoed BPM - the ring doubles as a tempo ambience light.
+uint8_t beatLevel(uint32_t now) {
+  const uint32_t bpm = web.bpm < 40 ? 90 : web.bpm;
+  const uint32_t period = 60000 / bpm;
+  const uint32_t phase = now % period;
+  return phase < period / 5 ? 60 : 16;
 }
 
 void renderRing() {
@@ -357,11 +416,11 @@ void renderRing() {
   int8_t chord = chordIndex(web.chord);
   const Rgb accent = CHORD_COLORS[chord < 0 ? 0 : chord];
 
-  const uint8_t restLevel = web.playing ? pulseLevel(now) : 10;
+  const uint8_t restLevel = web.playing ? beatLevel(now) : 10;
   const uint8_t litCount = (uint8_t)((web.volume * RING_LEDS + 50) / 100);
 
   for (uint8_t i = 0; i < RING_LEDS; i++) {
-    uint8_t level = (i < litCount ? 60 : 6);
+    uint8_t level = (i < litCount ? 70 : restLevel);
     if (level > RING_CAP) level = RING_CAP;
 
     uint8_t r = scale8(base.r, level);
@@ -447,6 +506,7 @@ void loop() {
 
   pollSerial();
   pollGesture();
+  pollProximity();
   pollPot();
 
   // The web only echoes STATE; if the port opened while the board was still
