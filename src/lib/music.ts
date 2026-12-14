@@ -15,12 +15,17 @@ interface ChordVoicing {
   arp: string[];
 }
 
-export const CHORD_VOICINGS: Record<ChordName, ChordVoicing> = {
+const CHORD_VOICINGS: Record<ChordName, ChordVoicing> = {
   C: { pad: ["C4", "E4", "G4"], bass: "C2", arp: ["C4", "E4", "G4", "E5"] },
   G: { pad: ["B3", "D4", "G4"], bass: "G2", arp: ["G3", "B3", "D4", "G4"] },
   Am: { pad: ["A3", "C4", "E4"], bass: "A2", arp: ["A3", "C4", "E4", "A4"] },
   F: { pad: ["A3", "C4", "F4"], bass: "F2", arp: ["F3", "A3", "C4", "F4"] },
 };
+
+/** Keyboard scale (protocol NOTE,1-7): do re mi fa so la ti. */
+export const NOTE_SCALE = ["C4", "D4", "E4", "F4", "G4", "A4", "B4"] as const;
+
+export const NOTE_NAMES = ["do", "re", "mi", "fa", "so", "la", "ti"] as const;
 
 const INSTRUMENT_TRIM: Record<Instrument, number> = {
   Piano: -4,
@@ -55,6 +60,10 @@ export class MusicEngine {
   private arpLoop: Tone.Loop | null = null;
   private bassLoop: Tone.Loop | null = null;
   private barLoop: Tone.Loop | null = null;
+
+  /** Dedicated synth for keyboard single notes (protocol NOTE,1-7). */
+  private noteSynth: Tone.PolySynth | null = null;
+  private noteChannel: Tone.Channel | null = null;
 
   private state: MusicState;
   private tick = 0;
@@ -170,6 +179,20 @@ export class MusicEngine {
     transport.bpm.value = this.state.bpm;
     transport.timeSignature = [4, 4];
 
+    // Keyboard note channel: its own synth + channel, always routed, so single
+    // notes layer over any chord instrument without stealing voices from the
+    // sustained chord (and vice versa - no releaseAll on this path).
+    this.noteChannel = new Tone.Channel({ volume: -6 }).connect(this.master);
+    this.noteChannel.connect(this.reverb);
+    this.noteSynth = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: "triangle" },
+      envelope: { attack: 0.004, decay: 0.28, sustain: 0.18, release: 0.4 },
+    });
+    this.noteSynth.maxPolyphony = 16;
+    this.noteSynth.volume.value = -6;
+    this.noteSynth.connect(this.noteChannel);
+    this.activeNotes.clear();
+
     this.arpLoop = new Tone.Loop((time) => this.playStep(time), "8n");
     this.bassLoop = new Tone.Loop((time) => this.playBass(time), "2n");
     this.barLoop = new Tone.Loop((time) => this.commitPending(time), "1m");
@@ -247,6 +270,32 @@ export class MusicEngine {
 
   get sustainedChord(): ChordName | null {
     return this.sustained;
+  }
+
+  // ---- keyboard single notes (protocol NOTE,1-7) --------------------------
+
+  private activeNotes = new Set<number>();
+
+  /** Start sounding scale degree \`n\` (1-7). Repeats are ignored. */
+  noteOn(n: number) {
+    if (!this.started || !this.noteSynth) return;
+    if (n < 1 || n > NOTE_SCALE.length) return;
+    if (this.activeNotes.has(n)) return;
+    this.activeNotes.add(n);
+    this.noteSynth.triggerAttack(NOTE_SCALE[n - 1], Tone.now(), 0.6);
+  }
+
+  /** Stop sounding scale degree \`n\` (1-7). Unknown degrees are ignored. */
+  noteOff(n: number) {
+    if (!this.noteSynth) return;
+    if (!this.activeNotes.delete(n)) return;
+    this.noteSynth.triggerRelease(NOTE_SCALE[n - 1]);
+  }
+
+  releaseAllNotes() {
+    if (!this.noteSynth) return;
+    this.noteSynth.releaseAll();
+    this.activeNotes.clear();
   }
 
   private playDrums(step: number, time: number) {
@@ -350,6 +399,8 @@ export class MusicEngine {
     this.arpLoop?.dispose();
     this.bassLoop?.dispose();
     this.barLoop?.dispose();
+    this.noteSynth?.dispose();
+    this.noteChannel?.dispose();
     for (const synth of this.instruments.values()) synth.dispose();
     for (const channel of this.channels.values()) channel.dispose();
     this.kick?.dispose();

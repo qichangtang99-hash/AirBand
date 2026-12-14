@@ -1,5 +1,5 @@
 /*
- * AirBand - Arduino UNO firmware (serial protocol v1.2)
+ * AirBand - Arduino UNO firmware (serial protocol v1.3)
  * =====================================================
  * Hardware half of the AirBand instrument. The Arduino only senses and shows
  * state; every sound is rendered by the web app, which talks to this sketch
@@ -8,6 +8,7 @@
  * Hardware
  *  - APDS-9960 gesture / proximity module (I2C)
  *  - B10K potentiometer (analog tempo by default; see POT_ROLE_VOLUME)
+ *  - 4x4 membrane matrix keyboard (keys 1-7 = single notes do..ti)
  *  - 12-LED WS2812B ring (status colours, volume arc, beat ambience)
  *  - 0.96" SSD1306 OLED (I2C, address 0x3C)
  *
@@ -28,14 +29,15 @@
  *   U8glib             course-pack copy
  *   Adafruit_NeoPixel  bundled copy
  *
- * Gesture mapping (protocol v1.2)
+ * Gesture mapping (protocol v1.3)
  *   swipe left   -> INSTRUMENT,PIANO
  *   swipe right  -> INSTRUMENT,GUITAR
- *   swipe up     -> INSTRUMENT,SYNTH
- *   swipe down   -> INSTRUMENT,STRINGS
+ *   swipe up     -> INSTRUMENT,STRINGS
+ *   swipe down   -> INSTRUMENT,ORGAN
  *   palm hold    -> PLAY,TOGGLE  (hover ~5 cm for 250 ms)
  *   pot rotation -> BPM,<40-180> (set POT_ROLE_VOLUME to 1 for volume)
- * Organ stays selectable from the web app only.
+ *   keys 1-7     -> NOTE,<1-7> / NOTEOFF,<1-7>  (do..ti, hold to sound)
+ * Synth stays selectable from the web app only.
  *
  * The web app echoes after every change:
  *   STATE,<INSTRUMENT>,<CHORD>,<BPM>,<PLAYING|PAUSED>,<VOLUME>
@@ -45,6 +47,7 @@
  * Serial test keys (Serial Monitor, 115200, newline):
  *   n / p  INSTRUMENT,NEXT / PREV      + / -  VOLUME,UP / DOWN
  *   t      PLAY,TOGGLE                 r      re-send READY
+ *   1-7    NOTE,<n> for 200 ms then NOTEOFF,<n> (keyboard simulation)
  *   s      dump the last STATE received
  *   x      one raw proximity sample (palm-hold calibration)
  */
@@ -54,6 +57,7 @@
 
 #define USE_OLED 1
 #define USE_RING 1
+#define USE_KEYPAD 1
 
 // Default: the pot drives BPM,<40-180> (absolute). Set to 1 for volume.
 #define POT_ROLE_VOLUME 0
@@ -66,10 +70,29 @@
 #include "U8glib.h"
 #endif
 
+#if USE_KEYPAD
+#include "Keypad.h"
+#endif
+
 // ------------------------------------------------------------------ pins ---
 const uint8_t PIN_POT = A0;
 const uint8_t PIN_RING = 6;
 const uint8_t RING_LEDS = 12;
+
+// 4x4 membrane keyboard: rows D8..D11, cols D2..D5 (course-pack layout).
+#if USE_KEYPAD
+const byte KEY_ROWS = 4;
+const byte KEY_COLS = 4;
+const byte KEY_ROW_PINS[KEY_ROWS] = { 8, 9, 10, 11 };
+const byte KEY_COL_PINS[KEY_COLS] = { 5, 4, 3, 2 };
+char KEYMAP[KEY_ROWS][KEY_COLS] = {
+  { '1', '2', '3', 'A' },
+  { '4', '5', '6', 'B' },
+  { '7', '8', '9', 'C' },
+  { '*', '0', '#', 'D' },
+};
+Keypad keypad = Keypad(makeKeymap(KEYMAP), KEY_ROW_PINS, KEY_COL_PINS, KEY_ROWS, KEY_COLS);
+#endif
 
 // ---------------------------------------------------------------- timing ---
 const uint32_t GESTURE_COOLDOWN_MS = 550;  // ignore everything right after a send
@@ -239,6 +262,18 @@ void handleTestKey(char c) {
       Serial.println(sample);
       break;
     }
+    case '1': case '2': case '3': case '4':
+    case '5': case '6': case '7': {
+      // Keyboard simulation without the pad: strike then release.
+      const int degree = c - '0';
+      char line[12];
+      snprintf(line, sizeof(line), "NOTE,%d", degree);
+      sendLine(line);
+      delay(200);
+      snprintf(line, sizeof(line), "NOTEOFF,%d", degree);
+      sendLine(line);
+      break;
+    }
     case 's':
       Serial.print("STATE,");
       Serial.print(web.instrument);
@@ -296,8 +331,8 @@ void pollGesture() {
   switch (APDS.readGesture()) {
     case GESTURE_LEFT: selectInstrument(0); break;   // Piano
     case GESTURE_RIGHT: selectInstrument(1); break;  // Guitar
-    case GESTURE_UP: selectInstrument(2); break;     // Synth
-    case GESTURE_DOWN: selectInstrument(3); break;   // Strings
+    case GESTURE_UP: selectInstrument(3); break;     // Strings
+    case GESTURE_DOWN: selectInstrument(4); break;  // Organ
     default: break;
   }
 }
@@ -340,7 +375,31 @@ void pollProximity() {
   }
 }
 
-// ------------------------------------------------------------------- pot ----
+// ------------------------------------------------------------------ keypad ---
+#if USE_KEYPAD
+// Keys 1-7 send NOTE,<n> on press and NOTEOFF,<n> on release, so the web app
+// sounds the note for exactly as long as the key is held. Everything else on
+// the pad is ignored. No debounce needed here - the Keypad library already
+// handles state transitions and repeat suppression.
+void pollKeypad() {
+  static bool wasHeld[8] = { false, false, false, false, false, false, false, false };
+  for (int degree = 1; degree <= 7; degree++) {
+    const char key = '0' + degree;
+    const bool held = keypad.isPressed(key);
+    if (held && !wasHeld[degree]) {
+      wasHeld[degree] = true;
+      char line[12];
+      snprintf(line, sizeof(line), "NOTE,%d", degree);
+      sendLine(line);
+    } else if (!held && wasHeld[degree]) {
+      wasHeld[degree] = false;
+      char line[12];
+      snprintf(line, sizeof(line), "NOTEOFF,%d", degree);
+      sendLine(line);
+    }
+  }
+}
+#endif
 void pollPot() {
   static float smoothed = -1;
   static uint8_t lastSent = 0;
@@ -508,6 +567,9 @@ void loop() {
   pollGesture();
   pollProximity();
   pollPot();
+#if USE_KEYPAD
+  pollKeypad();
+#endif
 
   // The web only echoes STATE; if the port opened while the board was still
   // booting, that first echo can be lost - ask for it again a few times.

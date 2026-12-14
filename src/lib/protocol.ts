@@ -6,20 +6,20 @@ import {
 } from "../types";
 
 /**
- * AirBand Serial Protocol v1.2
+ * AirBand Serial Protocol v1.3
  * ----------------------------
  * Transport : USB CDC serial, 115200 baud, ASCII text, '\n' terminated
  * Arduino → web : INSTRUMENT,NEXT | INSTRUMENT,PREV | INSTRUMENT,<NAME>
  *                 VOLUME,UP | VOLUME,DOWN | VOLUME,<0-100>
  *                 BPM,UP | BPM,DOWN | BPM,<40-180>
- *                 PLAY,TOGGLE | READY
+ *                 PLAY,TOGGLE | NOTE,<1-7> | NOTEOFF,<1-7> | READY
  * web → Arduino : STATE,<INSTRUMENT>,<CHORD>,<BPM>,<PLAYING|PAUSED>,<VOLUME>
  *
  * v1.1 added absolute values (VOLUME,<n> / BPM,<n>) for the analog
- * potentiometer and appended the volume to the STATE echo so the OLED can
- * mirror camera-driven changes.
- * v1.2 adds INSTRUMENT,<NAME> so the four gesture slots can select four
- * specific instruments directly (the fifth stays web/simulator-only).
+ * potentiometer and appended the volume to the STATE echo.
+ * v1.2 added INSTRUMENT,<NAME> for direct instrument selection.
+ * v1.3 adds NOTE,<1-7> / NOTEOFF,<1-7>: the 4x4 membrane keyboard plays
+ * single notes (do..ti) that layer over camera-driven chords independently.
  *
  * The protocol is intentionally tiny and human readable so both halves of the
  * project can be developed and debugged independently (Serial Monitor on the
@@ -48,6 +48,7 @@ export type ParsedLine =
   | { type: "instrument"; index: number }
   | { type: "volume"; value: number }
   | { type: "bpm"; value: number }
+  | { type: "note"; degree: number; on: boolean }
   | { type: "noise"; text: string };
 
 export function parseArduinoLine(rawLine: string): ParsedLine {
@@ -56,6 +57,15 @@ export function parseArduinoLine(rawLine: string): ParsedLine {
 
   const upper = line.toUpperCase();
   if (upper === "READY") return { type: "ready" };
+
+  // Keyboard notes (v1.3): NOTE,3 / NOTEOFF,3 — degree 1-7 = do..ti
+  const note = /^NOTE(OFF)?,(\d)$/.exec(upper);
+  if (note) {
+    const degree = Number(note[2]);
+    if (degree >= 1 && degree <= 7) {
+      return { type: "note", degree, on: !note[1] };
+    }
+  }
 
   // Direct instrument selection: INSTRUMENT,GUITAR (protocol v1.2)
   const instrument = /^INSTRUMENT,([A-Z]+)$/.exec(upper);

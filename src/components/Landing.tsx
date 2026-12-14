@@ -93,7 +93,7 @@ export function Landing({ onStart, cameraSupported, serialSupported }: Props) {
 
       <footer className="landing__foot">
         <span>Local-first · camera frames never leave this device</span>
-        <span className="mono">protocol v1.2</span>
+        <span className="mono">protocol v1.3</span>
       </footer>
     </div>
   );
