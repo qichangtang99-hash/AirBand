@@ -117,16 +117,14 @@ const uint32_t CHORD_FLASH_MS = 420;       // ring flash after a chord change
 const uint32_t RING_PERIOD_MS = 40;        // ~25 fps is plenty for 12 LEDs
 const uint32_t OLED_PERIOD_MS = 200;       // a U8glib page render costs ~60 ms
 
-// Palm-hold play/pause (proximity engine, 0..255, higher = closer)
-const int PROX_NEAR_THRESHOLD = 140;       // >= this counts as hovering
-const int PROX_AWAY_THRESHOLD = 70;        // drop below before the next hold fires
-const uint32_t PROX_HOLD_MS = 180;         // hover must last this long
-                                          // (samples arrive every ~240 ms, so
-                                          // the second sample must still see
-                                          // the hand above the threshold)
-const uint32_t PROX_REARM_MS = 150;        // hand away this long re-arms the sensor
-const uint32_t PROX_GESTURE_GAP_MS = 600;  // recent swipes suppress the hover
-const uint32_t PROX_POLL_MS = 120;         // proximity polls are throttled (shared photodiodes)
+// Palm-hold play/pause (proximity engine; the library returns 255 - PDATA,
+// so we work on a "closeness = 255 - level" scale: high = hand close).
+const int PROX_NEAR_THRESHOLD = 165;      // closeness >= this counts as hovering (hand ~5 cm)
+const int PROX_AWAY_THRESHOLD = 215;      // closeness <= this (hand far) re-arms the hold
+const uint32_t PROX_HOLD_MS = 180;       // hover must last this long
+const uint32_t PROX_REARM_MS = 150;      // hand away this long re-arms the sensor
+const uint32_t PROX_GESTURE_GAP_MS = 600; // recent swipes suppress the hover
+const uint32_t PROX_POLL_MS = 120;       // proximity polls are throttled (shared photodiodes)
 
 // ------------------------------------------------------------- palettes ----
 struct Rgb {
@@ -190,16 +188,19 @@ void sendLine(const char* line) {
 
 uint32_t lastSendAt = 0;
 uint32_t lastGestureAt = 0;
-const char* lastGesture = "";
+char lastGestureBuf[12] = "";
+const char* lastGesture = lastGestureBuf;
 
 // Single exit point for every outgoing gesture so the debounce cannot be
 // bypassed by a new code path.
 bool emitGesture(const char* gesture, const char* command) {
   const uint32_t now = millis();
   if (now - lastSendAt < GESTURE_COOLDOWN_MS) return false;
-  if (gesture == lastGesture && now - lastGestureAt < SAME_GESTURE_MS) return false;
+  if (strcmp(gesture, lastGesture) == 0 && now - lastGestureAt < SAME_GESTURE_MS) return false;
 
-  lastGesture = gesture;
+  strncpy(lastGestureBuf, gesture, sizeof(lastGestureBuf) - 1);
+  lastGestureBuf[sizeof(lastGestureBuf) - 1] = '\0';
+  lastGesture = lastGestureBuf;
   lastGestureAt = now;
   lastSendAt = now;
   sendLine(command);
@@ -281,8 +282,10 @@ void handleTestKey(char c) {
       break;
     }
     case 'x': {
-      // Raw proximity sample, for calibrating PROX_NEAR_THRESHOLD
-      const int sample = apdsOk && APDS.proximityAvailable() ? APDS.readProximity() : -1;
+      // Raw proximity sample, for calibrating PROX_NEAR_THRESHOLD.
+      // The library returns 255 - PDATA, i.e. LOW = hand close, HIGH = open
+      // air (~255). Printed as closeness = 255 - level so higher = closer.
+      const int sample = apdsOk && APDS.proximityAvailable() ? 255 - APDS.readProximity() : -1;
       Serial.print("PROX,");
       Serial.println(sample);
       break;
@@ -362,11 +365,22 @@ void pollGesture() {
   }
 }
 
-// Palm hold = play/pause. The gesture engine and the proximity engine share
-// the same photodiodes on the APDS-9960 and cannot run at the same time, so
-// the proximity poll is throttled and yields completely for a while after any
-// swipe. Without this the constant proximity reads starve the gesture FIFO
-// and swipes stop being recognised.
+// Palm hold = play/pause.
+//
+// Two library quirks must be worked around here:
+//
+//  1. readProximity() returns (255 - PDATA), i.e. HIGH = FAR, LOW = NEAR.
+//     The original code compared against a "high means near" scale, so with
+//     no hand present the level sat near 255 and the firmware believed a
+//     palm was hovering - which fired PLAY,TOGGLE right after every swipe
+//     ("switching instruments stopped the performance").
+//  2. Every proximity read internally enables then disables the proximity
+//     engine, and gestureAvailable() itself turns the gesture engine OFF
+//     after reporting a gesture whenever proximity was enabled. Without
+//     restoring gesture mode explicitly the swipe detection degrades
+//     (left/right FIFO gets dropped).
+// So: levels are interpreted near = low, and the gesture engine is explicitly
+// re-enabled after every proximity poll.
 void pollProximity() {
   static bool armed = true;
   static uint32_t nearSince = 0;
@@ -390,8 +404,12 @@ void pollProximity() {
   const int level = APDS.readProximity();
   if (level < 0) return;
 
+  // Near = LOW (see note 1): a palm at ~5 cm reads roughly 0-90, open air
+  // sits near 255. Thresholds below are on the "closeness" scale.
+  const int closeness = 255 - level;
+
   if (armed) {
-    if (level >= PROX_NEAR_THRESHOLD) {
+    if (closeness >= PROX_NEAR_THRESHOLD) {
       if (nearSince == 0) nearSince = now;
       if (now - nearSince >= PROX_HOLD_MS && emitGesture("HOLD", "PLAY,TOGGLE")) {
         web.playing = !web.playing;
@@ -402,7 +420,7 @@ void pollProximity() {
     } else {
       nearSince = 0;
     }
-  } else if (level <= PROX_AWAY_THRESHOLD) {
+  } else if (closeness <= PROX_AWAY_THRESHOLD) {
     if (awaySince == 0) awaySince = now;
     if (now - awaySince >= PROX_REARM_MS) {
       armed = true;

@@ -347,9 +347,9 @@ int APDS9960::gestureAvailable() {
   }
 
   handleGesture();
-  if (_proximityEnabled) {
-    setGestureMode(false);
-  }
+  // AirBand note: the gesture-mode teardown was removed. Both engines now
+  // stay enabled and the sketch schedules them (proximity polls are throttled
+  // and suppressed right after swipes), which keeps swipe recognition stable.
   return (_detectedGesture == GESTURE_NONE) ? 0 : 1;
 }
 
@@ -428,8 +428,11 @@ int APDS9960::readProximity() {
     return -1;
   }
 
-  disableProximity();
-
+  // AirBand note: the trailing disableProximity() was removed. Toggling the
+  // proximity engine on/off around every single read corrupts in-flight
+  // gesture FIFO data on the shared photodiodes, which made swipe detection
+  // erratic. The sketch now owns the engine scheduling and keeps proximity
+  // enabled between its throttled polls.
   return (255 - r);
 }
 
