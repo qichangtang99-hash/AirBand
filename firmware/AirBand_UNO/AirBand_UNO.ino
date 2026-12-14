@@ -30,10 +30,10 @@
  *   Adafruit_NeoPixel  bundled copy
  *
  * Gesture mapping (protocol v1.3)
- *   swipe left   -> INSTRUMENT,PIANO
- *   swipe right  -> INSTRUMENT,GUITAR
- *   swipe up     -> INSTRUMENT,STRINGS
- *   swipe down   -> INSTRUMENT,ORGAN
+ *   swipe left   -> INSTRUMENT,ORGAN
+ *   swipe right  -> INSTRUMENT,STRINGS
+ *   swipe up     -> INSTRUMENT,GUITAR
+ *   swipe down   -> INSTRUMENT,PIANO
  *   palm hold    -> PLAY,TOGGLE  (hover ~5 cm for 250 ms)
  *   pot rotation -> BPM,<40-180> (set POT_ROLE_VOLUME to 1 for volume)
  *   keys 1-7     -> NOTE,<1-7> / NOTEOFF,<1-7>  (do..ti, hold to sound)
@@ -329,10 +329,10 @@ void pollGesture() {
   if (!apdsOk || !APDS.gestureAvailable()) return;
 
   switch (APDS.readGesture()) {
-    case GESTURE_LEFT: selectInstrument(0); break;   // Piano
-    case GESTURE_RIGHT: selectInstrument(1); break;  // Guitar
-    case GESTURE_UP: selectInstrument(3); break;     // Strings
-    case GESTURE_DOWN: selectInstrument(4); break;  // Organ
+    case GESTURE_LEFT: selectInstrument(4); break;   // Organ
+    case GESTURE_RIGHT: selectInstrument(3); break;  // Strings
+    case GESTURE_UP: selectInstrument(1); break;    // Guitar
+    case GESTURE_DOWN: selectInstrument(0); break;   // Piano
     default: break;
   }
 }
