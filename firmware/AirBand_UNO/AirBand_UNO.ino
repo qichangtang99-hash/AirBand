@@ -117,7 +117,10 @@ const uint32_t OLED_PERIOD_MS = 200;       // a U8glib page render costs ~60 ms
 // Palm-hold play/pause (proximity engine, 0..255, higher = closer)
 const int PROX_NEAR_THRESHOLD = 140;       // >= this counts as hovering
 const int PROX_AWAY_THRESHOLD = 70;        // drop below before the next hold fires
-const uint32_t PROX_HOLD_MS = 250;         // hover must last this long
+const uint32_t PROX_HOLD_MS = 180;         // hover must last this long
+                                          // (samples arrive every ~240 ms, so
+                                          // the second sample must still see
+                                          // the hand above the threshold)
 const uint32_t PROX_REARM_MS = 150;        // hand away this long re-arms the sensor
 const uint32_t PROX_GESTURE_GAP_MS = 600;  // recent swipes suppress the hover
 const uint32_t PROX_POLL_MS = 120;         // proximity polls are throttled (shared photodiodes)
@@ -411,21 +414,27 @@ void pollProximity() {
 #if USE_KEYPAD
 // Keys 1-7 send NOTE,<n> on press and NOTEOFF,<n> on release, so the web app
 // sounds the note for exactly as long as the key is held. Everything else on
-// the pad is ignored. No debounce needed here - the Keypad library already
-// handles state transitions and repeat suppression.
+// the pad is ignored.
+//
+// IMPORTANT: the hardware is only scanned inside getKeys() - without calling
+// it every loop the key states never update and isPressed() is always false.
+// We therefore drive everything off the library's own event list: getKeys()
+// runs the scan and returns true when any key changed state; key[i] then
+// holds the changed key with .kstate PRESSED / RELEASED (one scan each).
 void pollKeypad() {
-  static bool wasHeld[8] = { false, false, false, false, false, false, false, false };
-  for (int degree = 1; degree <= 7; degree++) {
-    const char key = '0' + degree;
-    const bool held = keypad.isPressed(key);
-    if (held && !wasHeld[degree]) {
-      wasHeld[degree] = true;
-      char line[12];
+  if (!keypad.getKeys()) return;  // scan; nothing changed this pass
+
+  for (byte i = 0; i < LIST_MAX; i++) {
+    if (!keypad.key[i].stateChanged) continue;
+    const char c = keypad.key[i].kchar;
+    if (c < '1' || c > '7') continue;  // A-D, *, 0, # stay unused
+
+    const int degree = c - '0';
+    char line[12];
+    if (keypad.key[i].kstate == PRESSED) {
       snprintf(line, sizeof(line), "NOTE,%d", degree);
       sendLine(line);
-    } else if (!held && wasHeld[degree]) {
-      wasHeld[degree] = false;
-      char line[12];
+    } else if (keypad.key[i].kstate == RELEASED) {
       snprintf(line, sizeof(line), "NOTEOFF,%d", degree);
       sendLine(line);
     }
@@ -656,7 +665,8 @@ void loop() {
   static uint8_t readyRetries = 0;
   static uint32_t nextRetry = 2000;
   if (!stateSeen && readyRetries < 3 && now >= nextRetry) {
-    sendLine("READY");
+  sendLine("AIRBAND,V1.4");
+  sendLine("READY");
     readyRetries++;
     nextRetry = now + 2000;
   }

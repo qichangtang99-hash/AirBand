@@ -65,8 +65,13 @@ export class MusicEngine {
   private noteSynth: Tone.PolySynth | null = null;
   private noteChannel: Tone.Channel | null = null;
 
-  /** Master low-pass driven by the photoresistor (protocol FILTER,0-100). */
+  /** Photoresistor-driven master low-pass (protocol FILTER,0-100). */
   private filter: Tone.Filter | null = null;
+
+  /** Fixed light drum bus: a quarter of the playing level, straight to the
+   *  speakers. Neither the master volume nor the light filter touch it, so
+   *  the groove never fades out mid-performance and never gets loud. */
+  private drumBus: Tone.Gain | null = null;
 
   private state: MusicState;
   private tick = 0;
@@ -170,20 +175,27 @@ export class MusicEngine {
       pitchDecay: 0.03,
       octaves: 4,
       envelope: { attack: 0.001, decay: 0.34, sustain: 0, release: 0.2 },
-    }).connect(this.master);
-    this.kick.volume.value = -16;
-
+    });
     this.hat = new Tone.NoiseSynth({
       noise: { type: "white" },
       envelope: { attack: 0.001, decay: 0.045, sustain: 0 },
-    }).connect(this.master);
-    this.hat.volume.value = -26;
-
+    });
     this.snare = new Tone.NoiseSynth({
       noise: { type: "pink" },
       envelope: { attack: 0.001, decay: 0.16, sustain: 0 },
-    }).connect(this.master);
-    this.snare.volume.value = -24;
+    });
+
+    // Light backing drums at a FIXED level (a quarter of the playing volume):
+    // they bypass master gain and the photoresistor filter entirely. Turning
+    // the volume down or covering the light sensor must never silence the
+    // beat - that "intermittent drum" effect was exactly that coupling.
+    this.drumBus = new Tone.Gain(0.25).toDestination();
+    this.kick.volume.value = -12;
+    this.hat.volume.value = -20;
+    this.snare.volume.value = -18;
+    this.kick.connect(this.drumBus);
+    this.hat.connect(this.drumBus);
+    this.snare.connect(this.drumBus);
 
     const transport = Tone.getTransport();
     transport.bpm.value = this.state.bpm;
@@ -425,6 +437,7 @@ export class MusicEngine {
     this.barLoop?.dispose();
     this.noteSynth?.dispose();
     this.noteChannel?.dispose();
+    this.drumBus?.dispose();
     for (const synth of this.instruments.values()) synth.dispose();
     for (const channel of this.channels.values()) channel.dispose();
     this.kick?.dispose();
