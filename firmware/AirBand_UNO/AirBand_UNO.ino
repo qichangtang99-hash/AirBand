@@ -18,8 +18,9 @@
  *   SSD1306      VCC -> 3V3   GND -> GND   SDA -> A4   SCL -> A5
  *   B10K pot     end -> 5V    end -> GND   wiper -> A0
  *   Photores.    VCC -> 5V     GND -> GND   AO -> A1  (DO unused)
- *   WS2812B      5V  -> 5V    GND -> GND   DIN -> D6 (through 470 ohm)
- *   Keyboard     R1..R4 -> D11 D10 D9 D8   C1..C4 -> D5 D4 D3 D2
+ *   WS2812B      5V  -> 5V    GND -> GND   DIN -> D2 (through 470 ohm)
+ *   Keyboard     pins 1-4 (rows) -> D4 D5 D6 D7
+ *                pins 5-8 (cols) -> D8 D9 D10 D11
  *
  * Both I2C modules run from 3V3 on purpose: the bare APDS-9960 is not 5 V
  * tolerant, and whichever module carries the pull-up resistors must not pull
@@ -87,15 +88,17 @@
 // ------------------------------------------------------------------ pins ---
 const uint8_t PIN_POT = A0;
 const uint8_t PIN_LIGHT = A1;
-const uint8_t PIN_RING = 6;
+const uint8_t PIN_RING = 2;   // D2; the keyboard occupies D4..D11
 const uint8_t RING_LEDS = 12;
 
-// 4x4 membrane keyboard: rows D8..D11, cols D2..D5 (course-pack layout).
+// 4x4 membrane keyboard, wired exactly like the course-pack experiment
+// ("矩阵键盘实验" page 3): keypad pins 1-4 = rows on D4..D7, pins 5-8 =
+// columns on D8..D11. Left-to-right on the keypad tail: 1 2 3 4 5 6 7 8.
 #if USE_KEYPAD
 const byte KEY_ROWS = 4;
 const byte KEY_COLS = 4;
-const byte KEY_ROW_PINS[KEY_ROWS] = { 8, 9, 10, 11 };
-const byte KEY_COL_PINS[KEY_COLS] = { 5, 4, 3, 2 };
+const byte KEY_ROW_PINS[KEY_ROWS] = { 4, 5, 6, 7 };
+const byte KEY_COL_PINS[KEY_COLS] = { 8, 9, 10, 11 };
 char KEYMAP[KEY_ROWS][KEY_COLS] = {
   { '1', '2', '3', 'A' },
   { '4', '5', '6', 'B' },
