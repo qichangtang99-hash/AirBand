@@ -3,13 +3,13 @@ AIGC:
   ContentProducer: '001191110102MAD55U9H0F10002'
   ContentPropagator: '001191110102MAD55U9H0F10002'
   Label: '1'
-  ProduceID: '1d2480c2-e056-4a46-af52-4ba97c1e3d1f'
-  PropagateID: '1d2480c2-e056-4a46-af52-4ba97c1e3d1f'
-  ReservedCode1: '7fb6365b-6f0d-4c9f-9b71-810f6053cbf0'
-  ReservedCode2: '7fb6365b-6f0d-4c9f-9b71-810f6053cbf0'
+  ProduceID: 'f0a889e5-d0ad-4435-b333-1b5f1705bc63'
+  PropagateID: 'f0a889e5-d0ad-4435-b333-1b5f1705bc63'
+  ReservedCode1: 'f9fa7eaa-bb9e-4a49-a983-756b7c5b4dbd'
+  ReservedCode2: 'f9fa7eaa-bb9e-4a49-a983-756b7c5b4dbd'
 ---
 
-# AirBand Serial Protocol v1.3
+# AirBand Serial Protocol v1.4
 
 The contract between the Arduino subsystem (sensor + OLED + LEDs) and the AirBand web
 application. Both sides can be developed and tested independently as long as they follow
@@ -49,6 +49,7 @@ One gesture produces exactly one line.
 | `PLAY,TOGGLE` | start / pause the groove | palm hold over the APDS sensor |
 | `NOTE,<1-7>` | start sounding that scale degree (do..ti, v1.3) | membrane keyboard keys 1-7, held |
 | `NOTEOFF,<1-7>` | stop sounding that degree (v1.3) | keyboard key released |
+| `FILTER,<0-100>` | master low-pass cutoff: 100 = bright/open (~12 kHz), 0 = covered/muffled (~200 Hz) (v1.4) | photoresistor, ambient light |
 | `READY` | sent once after boot; web logs it and shows "Arduino ready" | — |
 
 Rules for the firmware:
@@ -57,6 +58,7 @@ Rules for the firmware:
 * Send a command **once per gesture**. Debounce inside the firmware (the reference sketch uses a 550 ms cooldown plus a 900 ms same-gesture lockout).
 * Analog sources (potentiometer) must rate-limit themselves: send only when the value moved by at least 2 points and at most one line per ~120 ms.
 * Keyboard notes are **event pairs**: `NOTE,<n>` on press, `NOTEOFF,<n>` on release. The web engine keeps each note ringing independently, so notes and camera-driven chords never block each other.
+* Light sensors rate-limit the same way (≥ 3 points of change, one line per ~150 ms); the boot light level is adopted silently so a dark room cannot slam the tone at connect time.
 * Never send more than ~10 lines per second.
 * Unknown lines are ignored by the web app and shown in the monitor as `(unparsed)` — useful while debugging, but the demo should be clean.
 
@@ -167,5 +169,10 @@ specific instruments directly (the fifth stays web/simulator-only).
 v1.3 (2026-12-14): added `NOTE,<1-7>` / `NOTEOFF,<1-7>` from the 4x4 membrane
 keyboard; single notes layer over camera-driven chords on a dedicated synth voice.
 Gesture slots remapped: left=PIANO right=GUITAR up=STRINGS down=ORGAN.
+
+v1.4 (2026-12-14): added `FILTER,<0-100>` driven by the photoresistor - the web
+app sweeps a master low-pass (200 Hz .. 12 kHz) so covering the sensor muffles the
+whole mix; the LED ring dims with room light. Gesture slots remapped again:
+left=ORGAN right=STRINGS up=GUITAR down=PIANO.
 
 > AI生成
