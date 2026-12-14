@@ -144,6 +144,11 @@ export default function App() {
         setArduinoNote("Arduino ready · OLED listening for STATE");
         return;
       }
+      if (parsed.type === "filter") {
+        pushLog("RX", `FILTER,${parsed.value}`);
+        engineRef.current?.setFilter(parsed.value);
+        return;
+      }
       if (parsed.type === "note") {
         pushLog("RX", `${parsed.on ? "NOTE" : "NOTEOFF"},${parsed.degree}`);
         if (parsed.on) engineRef.current?.noteOn(parsed.degree);

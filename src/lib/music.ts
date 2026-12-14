@@ -65,6 +65,9 @@ export class MusicEngine {
   private noteSynth: Tone.PolySynth | null = null;
   private noteChannel: Tone.Channel | null = null;
 
+  /** Master low-pass driven by the photoresistor (protocol FILTER,0-100). */
+  private filter: Tone.Filter | null = null;
+
   private state: MusicState;
   private tick = 0;
   private active: Instrument = "Piano";
@@ -89,7 +92,14 @@ export class MusicEngine {
     if (this.started) return;
     await Tone.start();
 
-    this.master = new Tone.Gain(0.6).toDestination();
+    this.master = new Tone.Gain(0.6);
+    // The photoresistor drives this low-pass: bright room = fully open,
+    // hand covering the sensor = muffled "under a blanket" tone. It sits
+    // between the master gain and the speakers, so every voice (chords,
+    // keyboard notes, drums, bass) gets the same treatment.
+    this.filter = new Tone.Filter({ type: "lowpass", frequency: 12000, rolloff: -12 });
+    this.master.connect(this.filter);
+    this.filter.toDestination();
     this.meter = new Tone.Meter({ smoothing: 0.85 });
     this.analyser = new Tone.Analyser("waveform", 1024);
     this.master.connect(this.meter);
@@ -160,19 +170,19 @@ export class MusicEngine {
       pitchDecay: 0.03,
       octaves: 4,
       envelope: { attack: 0.001, decay: 0.34, sustain: 0, release: 0.2 },
-    }).toDestination();
+    }).connect(this.master);
     this.kick.volume.value = -16;
 
     this.hat = new Tone.NoiseSynth({
       noise: { type: "white" },
       envelope: { attack: 0.001, decay: 0.045, sustain: 0 },
-    }).toDestination();
+    }).connect(this.master);
     this.hat.volume.value = -26;
 
     this.snare = new Tone.NoiseSynth({
       noise: { type: "pink" },
       envelope: { attack: 0.001, decay: 0.16, sustain: 0 },
-    }).toDestination();
+    }).connect(this.master);
     this.snare.volume.value = -24;
 
     const transport = Tone.getTransport();
@@ -319,7 +329,8 @@ export class MusicEngine {
         oscillator: { type: "sine" },
         envelope: { attack: 0.01, decay: 0.3, sustain: 0.5, release: 0.4 },
         filter: { Q: 0.4, type: "lowpass" },
-      }).toDestination();
+      });
+      this.bassSynth.connect(this.master!);
       this.bassSynth.volume.value = -14;
     }
     this.bassSynth.triggerAttackRelease(CHORD_VOICINGS[this.chord].bass, "4n", time, 0.6);
@@ -356,6 +367,19 @@ export class MusicEngine {
 
   setBpm(bpm: number) {
     Tone.getTransport().bpm.rampTo(bpm, 0.15);
+  }
+
+  /**
+   * Photoresistor tone control (protocol FILTER,0-100).
+   * 100 = bright room, filter fully open (~12 kHz).
+   * 0 = sensor covered, strongly muffled (~200 Hz).
+   * Logarithmic sweep so the change feels even across the range.
+   */
+  setFilter(percent: number) {
+    if (!this.filter) return;
+    const clamped = Math.max(0, Math.min(100, percent));
+    const hz = 200 * Math.pow(60, clamped / 100);
+    this.filter.frequency.rampTo(hz, 0.15);
   }
 
   applyVolume(percent: number, ramp = 0.12) {
@@ -411,6 +435,7 @@ export class MusicEngine {
     this.meter?.dispose();
     this.analyser?.dispose();
     this.master?.dispose();
+    this.filter?.dispose();
     this.started = false;
   }
 }

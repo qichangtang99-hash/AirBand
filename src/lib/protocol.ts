@@ -6,20 +6,23 @@ import {
 } from "../types";
 
 /**
- * AirBand Serial Protocol v1.3
+ * AirBand Serial Protocol v1.4
  * ----------------------------
  * Transport : USB CDC serial, 115200 baud, ASCII text, '\n' terminated
  * Arduino → web : INSTRUMENT,NEXT | INSTRUMENT,PREV | INSTRUMENT,<NAME>
  *                 VOLUME,UP | VOLUME,DOWN | VOLUME,<0-100>
  *                 BPM,UP | BPM,DOWN | BPM,<40-180>
- *                 PLAY,TOGGLE | NOTE,<1-7> | NOTEOFF,<1-7> | READY
+ *                 PLAY,TOGGLE | NOTE,<1-7> | NOTEOFF,<1-7>
+ *                 FILTER,<0-100> | READY
  * web → Arduino : STATE,<INSTRUMENT>,<CHORD>,<BPM>,<PLAYING|PAUSED>,<VOLUME>
  *
  * v1.1 added absolute values (VOLUME,<n> / BPM,<n>) for the analog
  * potentiometer and appended the volume to the STATE echo.
  * v1.2 added INSTRUMENT,<NAME> for direct instrument selection.
- * v1.3 adds NOTE,<1-7> / NOTEOFF,<1-7>: the 4x4 membrane keyboard plays
+ * v1.3 added NOTE,<1-7> / NOTEOFF,<1-7>: the 4x4 membrane keyboard plays
  * single notes (do..ti) that layer over camera-driven chords independently.
+ * v1.4 adds FILTER,<0-100>: the photoresistor drives a master low-pass so
+ * covering the sensor muffles the whole mix (light = bright, dark = muffled).
  *
  * The protocol is intentionally tiny and human readable so both halves of the
  * project can be developed and debugged independently (Serial Monitor on the
@@ -49,6 +52,7 @@ export type ParsedLine =
   | { type: "volume"; value: number }
   | { type: "bpm"; value: number }
   | { type: "note"; degree: number; on: boolean }
+  | { type: "filter"; value: number }
   | { type: "noise"; text: string };
 
 export function parseArduinoLine(rawLine: string): ParsedLine {
@@ -84,6 +88,12 @@ export function parseArduinoLine(rawLine: string): ParsedLine {
       return { type: "volume", value: Math.max(0, Math.min(100, value)) };
     }
     return { type: "bpm", value: Math.max(40, Math.min(180, value)) };
+  }
+
+  // Photoresistor tone filter (v1.4): FILTER,0 = covered/dark, 100 = bright
+  const light = /^FILTER,(\d{1,3})$/.exec(upper);
+  if (light) {
+    return { type: "filter", value: Math.max(0, Math.min(100, Number(light[1]))) };
   }
 
   if (HARDWARE_COMMAND_SET.has(upper)) {

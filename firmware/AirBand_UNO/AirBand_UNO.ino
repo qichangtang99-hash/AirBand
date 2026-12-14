@@ -1,5 +1,5 @@
 /*
- * AirBand - Arduino UNO firmware (serial protocol v1.3)
+ * AirBand - Arduino UNO firmware (serial protocol v1.4)
  * =====================================================
  * Hardware half of the AirBand instrument. The Arduino only senses and shows
  * state; every sound is rendered by the web app, which talks to this sketch
@@ -9,6 +9,7 @@
  *  - APDS-9960 gesture / proximity module (I2C)
  *  - B10K potentiometer (analog tempo by default; see POT_ROLE_VOLUME)
  *  - 4x4 membrane matrix keyboard (keys 1-7 = single notes do..ti)
+ *  - Photoresistor module (analog tone filter: dark = muffled)
  *  - 12-LED WS2812B ring (status colours, volume arc, beat ambience)
  *  - 0.96" SSD1306 OLED (I2C, address 0x3C)
  *
@@ -16,7 +17,9 @@
  *   APDS-9960    VCC -> 3V3   GND -> GND   SDA -> A4   SCL -> A5
  *   SSD1306      VCC -> 3V3   GND -> GND   SDA -> A4   SCL -> A5
  *   B10K pot     end -> 5V    end -> GND   wiper -> A0
+ *   Photores.    VCC -> 5V     GND -> GND   AO -> A1  (DO unused)
  *   WS2812B      5V  -> 5V    GND -> GND   DIN -> D6 (through 470 ohm)
+ *   Keyboard     R1..R4 -> D11 D10 D9 D8   C1..C4 -> D5 D4 D3 D2
  *
  * Both I2C modules run from 3V3 on purpose: the bare APDS-9960 is not 5 V
  * tolerant, and whichever module carries the pull-up resistors must not pull
@@ -29,14 +32,15 @@
  *   U8glib             course-pack copy
  *   Adafruit_NeoPixel  bundled copy
  *
- * Gesture mapping (protocol v1.3)
+ * Gesture mapping (protocol v1.4)
  *   swipe left   -> INSTRUMENT,ORGAN
  *   swipe right  -> INSTRUMENT,STRINGS
  *   swipe up     -> INSTRUMENT,GUITAR
  *   swipe down   -> INSTRUMENT,PIANO
- *   palm hold    -> PLAY,TOGGLE  (hover ~5 cm for 250 ms)
+ *   palm hold    -> PLAY,TOGGLE  (start when silent, stop while playing)
  *   pot rotation -> BPM,<40-180> (set POT_ROLE_VOLUME to 1 for volume)
  *   keys 1-7     -> NOTE,<1-7> / NOTEOFF,<1-7>  (do..ti, hold to sound)
+ *   light level  -> FILTER,<0-100> (bright = open tone, dark = muffled)
  * Synth stays selectable from the web app only.
  *
  * The web app echoes after every change:
@@ -48,6 +52,7 @@
  *   n / p  INSTRUMENT,NEXT / PREV      + / -  VOLUME,UP / DOWN
  *   t      PLAY,TOGGLE                 r      re-send READY
  *   1-7    NOTE,<n> for 200 ms then NOTEOFF,<n> (keyboard simulation)
+ *   l      one raw photoresistor sample (polarity calibration)
  *   s      dump the last STATE received
  *   x      one raw proximity sample (palm-hold calibration)
  */
@@ -58,6 +63,11 @@
 #define USE_OLED 1
 #define USE_RING 1
 #define USE_KEYPAD 1
+
+// Set to 1 if the light module reads a LOWER number when bright (check with
+// the 'l' test key: light on the sensor must read higher, covering it lower;
+// if it is the other way round, set this to 1 and re-flash).
+#define PHOTO_INVERT 0
 
 // Default: the pot drives BPM,<40-180> (absolute). Set to 1 for volume.
 #define POT_ROLE_VOLUME 0
@@ -76,6 +86,7 @@
 
 // ------------------------------------------------------------------ pins ---
 const uint8_t PIN_POT = A0;
+const uint8_t PIN_LIGHT = A1;
 const uint8_t PIN_RING = 6;
 const uint8_t RING_LEDS = 12;
 
@@ -153,11 +164,12 @@ struct WebState {
   char chord[4];
   uint8_t bpm;
   uint8_t volume;
+  uint8_t filter;
   bool playing;
   bool valid;
 };
 
-WebState web = { "PIANO", "C", 90, 40, false, false };
+WebState web = { "PIANO", "C", 90, 40, 100, false, false };
 bool stateSeen = false;
 uint32_t flashUntil = 0;
 
@@ -256,6 +268,12 @@ void handleTestKey(char c) {
       }
       break;
     case 'r': sendLine("READY"); break;
+    case 'l': {
+      // Raw light sample, for calibrating PHOTO_INVERT
+      Serial.print("PHOTO,");
+      Serial.println(analogRead(PIN_LIGHT));
+      break;
+    }
     case 'x': {
       // Raw proximity sample, for calibrating PROX_NEAR_THRESHOLD
       const int sample = apdsOk && APDS.proximityAvailable() ? APDS.readProximity() : -1;
@@ -461,6 +479,43 @@ void pollPot() {
   oledDirty = true;
 }
 
+// ------------------------------------------------------------- photores. ---
+// Room light -> FILTER,<0-100>: bright = open tone, hand covering the
+// sensor = muffled. Same "silent until it really changes" rule as the pot:
+// the boot light level is adopted quietly so a dark room does not slam the
+// tone the moment the port opens.
+void pollPhoto() {
+  static float smoothed = -1;
+  static uint8_t lastSent = 0;
+  static bool primed = false;
+  static uint32_t lastSentAt = 0;
+
+  const int raw = analogRead(PIN_LIGHT);
+  smoothed = smoothed < 0 ? raw : smoothed + (raw - smoothed) * 0.2f;
+
+#if PHOTO_INVERT
+  const int pct = (int)(100 - (smoothed * 100) / 1023);
+#else
+  const int pct = (int)((smoothed * 100) / 1023);
+#endif
+
+  if (!primed) {
+    lastSent = (uint8_t)pct;
+    primed = true;
+    return;
+  }
+  if (abs(pct - (int)lastSent) < 3) return;   // shadows flicker: wide dead band
+  if (millis() - lastSentAt < 150) return;
+
+  lastSent = (uint8_t)pct;
+  lastSentAt = millis();
+  char line[16];
+  snprintf(line, sizeof(line), "FILTER,%d", pct);
+  sendLine(line);
+  web.filter = (uint8_t)pct;
+  oledDirty = true;
+}
+
 // ------------------------------------------------------------------ ring ----
 #if USE_RING
 uint8_t scale8(uint8_t value, uint8_t level) {
@@ -491,19 +546,23 @@ void renderRing() {
 
   const uint8_t restLevel = web.playing ? beatLevel(now) : 10;
   const uint8_t litCount = (uint8_t)((web.volume * RING_LEDS + 50) / 100);
+  // The room light dims the ring with it: bright = 100 %, covered = 40 %.
+  const uint8_t dim = (uint8_t)(40 + 60 * web.filter / 100);
 
   for (uint8_t i = 0; i < RING_LEDS; i++) {
     uint8_t level = (i < litCount ? 70 : restLevel);
     if (level > RING_CAP) level = RING_CAP;
+    level = (uint8_t)((uint16_t)level * dim / 100);
 
     uint8_t r = scale8(base.r, level);
     uint8_t g = scale8(base.g, level);
     uint8_t b = scale8(base.b, level);
 
     if (flash) {
-      r = scale8(accent.r, 55);
-      g = scale8(accent.g, 55);
-      b = scale8(accent.b, 55);
+      const uint8_t flashLevel = (uint8_t)((uint16_t)55 * dim / 100);
+      r = scale8(accent.r, flashLevel);
+      g = scale8(accent.g, flashLevel);
+      b = scale8(accent.b, flashLevel);
     }
 
     strip.setPixelColor(i, strip.Color(r, g, b));
@@ -537,7 +596,7 @@ void renderOled() {
     snprintf(line, sizeof(line), "CHORD %-2s %3dBPM", web.chord, web.bpm);
     oled.drawStr(0, 33, line);
 
-    snprintf(line, sizeof(line), "%-5s VOL %3d%%", web.playing ? "PLAY" : "PAUSE", web.volume);
+    snprintf(line, sizeof(line), "%-5s V%3d F%3d", web.playing ? "PLAY" : "PAUSE", web.volume, web.filter);
     oled.drawStr(0, 45, line);
 
     oled.drawFrame(0, 50, 128, 12);
@@ -587,6 +646,7 @@ void loop() {
   pollGesture();
   pollProximity();
   pollPot();
+  pollPhoto();
 #if USE_KEYPAD
   pollKeypad();
 #endif
