@@ -114,6 +114,9 @@ const uint32_t SAME_GESTURE_MS = 900;      // same direction cannot repeat this 
 const uint32_t POT_SEND_MS = 120;          // minimum spacing between pot lines
 const uint8_t POT_CHANGE_MIN = 2;          // percent points before a line is sent
 const uint32_t CHORD_FLASH_MS = 420;       // ring flash after a chord change
+const uint32_t BEAT_FLASH_MS = 110;        // ring pulse per drum beat
+const uint32_t BEAT_FREE_RUN_MS = 1500;    // fall back to tempo guessing if
+                                           // no BEAT lines arrive (web offline)
 const uint32_t RING_PERIOD_MS = 40;        // ~25 fps is plenty for 12 LEDs
 const uint32_t OLED_PERIOD_MS = 200;       // a U8glib page render costs ~60 ms
 
@@ -175,6 +178,8 @@ uint32_t flashUntil = 0;
 bool oledDirty = true;
 uint32_t lastOledDraw = 0;
 uint32_t lastRingDraw = 0;
+uint32_t beatFlashUntil = 0;
+uint32_t lastBeatAt = 0;
 
 // ------------------------------------------------------------- protocol ----
 void sendLine(const char* line) {
@@ -323,6 +328,11 @@ void pollSerial() {
       rx[rxLen] = '\0';
       if (rxLen > 0) {
         if (strncmp(rx, "STATE,", 6) == 0) parseStateLine(rx);
+        else if (strncmp(rx, "BEAT", 4) == 0) {
+          // The web fires this on every drum down-beat: flash the ring now.
+          beatFlashUntil = millis() + BEAT_FLASH_MS;
+          lastBeatAt = beatFlashUntil;
+        }
         else if (rxLen == 1) handleTestKey(rx[0]);
       }
       rxLen = 0;
@@ -500,13 +510,16 @@ uint8_t scale8(uint8_t value, uint8_t level) {
   return (uint16_t)value * level / 255;
 }
 
-// Beat flash while the groove plays: one bright pulse per beat, period taken
-// from the echoed BPM - the ring doubles as a tempo ambience light.
-uint8_t beatLevel(uint32_t now) {
+// Beat flash while the groove plays. Preferred source of truth: BEAT lines
+// from the web (drum hits, perfectly in sync). If the web is offline or
+// silent for a while, fall back to a tempo estimate from the echoed BPM.
+bool beatPulseActive(uint32_t now) {
+  if (stateSeen && lastBeatAt != 0) {
+    return (int32_t)(beatFlashUntil - now) > 0;
+  }
   const uint32_t bpm = web.bpm < 40 ? 90 : web.bpm;
   const uint32_t period = 60000 / bpm;
-  const uint32_t phase = now % period;
-  return phase < period / 5 ? 60 : 16;
+  return (now % period) < period / 5;
 }
 
 void renderRing() {
@@ -522,7 +535,7 @@ void renderRing() {
   int8_t chord = chordIndex(web.chord);
   const Rgb accent = CHORD_COLORS[chord < 0 ? 0 : chord];
 
-  const uint8_t restLevel = web.playing ? beatLevel(now) : 10;
+  const uint8_t restLevel = web.playing ? (beatPulseActive(now) ? 70 : 16) : 10;
   const uint8_t litCount = (uint8_t)((web.volume * RING_LEDS + 50) / 100);
   // The room light dims the ring with it: bright = 100 %, covered = 40 %.
   const uint8_t dim = (uint8_t)(40 + 60 * web.filter / 100);

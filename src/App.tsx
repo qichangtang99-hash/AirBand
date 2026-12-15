@@ -415,6 +415,13 @@ export default function App() {
         if (previous.chord === chord && !previous.pendingChord) return;
         updateState({ ...previous, chord, pendingChord: null });
       };
+      // Beat sync for the LED ring: one light-weight BEAT line per down-beat
+      // (~1.5 lines/s at 90 BPM) so the firmware flashes exactly with the
+      // drum hits instead of free-running its own tempo guess.
+      engine.onBeat = () => {
+        const link = serialRef.current;
+        if (link?.connected) void link.send("BEAT");
+      };
 
       try {
         await engine.start();

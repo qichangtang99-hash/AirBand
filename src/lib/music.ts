@@ -82,6 +82,9 @@ export class MusicEngine {
   private sustained: ChordName | null = null;
 
   onChordCommitted: ((chord: ChordName) => void) | null = null;
+  /** Fired on every down-beat (1 & 3 of the bar) so the LED ring can flash
+   *  exactly with the drum hits instead of guessing the tempo on its own. */
+  onBeat: (() => void) | null = null;
 
   constructor(state: MusicState) {
     this.state = { ...state };
@@ -185,11 +188,11 @@ export class MusicEngine {
       envelope: { attack: 0.001, decay: 0.16, sustain: 0 },
     });
 
-    // Light backing drums at a FIXED level (a quarter of the playing volume):
-    // they bypass master gain and the photoresistor filter entirely. Turning
-    // the volume down or covering the light sensor must never silence the
-    // beat - that "intermittent drum" effect was exactly that coupling.
-    this.drumBus = new Tone.Gain(0.25).toDestination();
+    // Light backing drums at a FIXED ratio to the chord volume (three
+    // quarters): they still bypass the photoresistor filter entirely, so
+    // covering the light sensor never muffles or silences the beat, but they
+    // now track the master volume so drum-vs-chord balance stays constant.
+    this.drumBus = new Tone.Gain(0.45).toDestination();
     this.kick.volume.value = -12;
     this.hat.volume.value = -20;
     this.snare.volume.value = -18;
@@ -244,6 +247,7 @@ export class MusicEngine {
     // driven — it sounds while the chord hand is in view (sustain mode).
     const step = this.tick % 8;
     this.tick += 1;
+    if (step === 0 || step === 4) this.onBeat?.();
     this.playDrums(step, time);
   }
 
@@ -397,7 +401,11 @@ export class MusicEngine {
   applyVolume(percent: number, ramp = 0.12) {
     if (!this.master) return;
     const gain = Math.max(0.0001, Math.min(1, percent / 100));
-    this.master.gain.rampTo(gain * gain, ramp);
+    const shaped = gain * gain;
+    this.master.gain.rampTo(shaped, ramp);
+    // Drums ride at three quarters of the chord volume: same control curve,
+    // same ramp, so the mix balance never shifts as the volume changes.
+    this.drumBus?.gain.rampTo(shaped * 0.75, ramp);
   }
 
   async play() {
