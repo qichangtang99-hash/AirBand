@@ -3,10 +3,10 @@ AIGC:
   ContentProducer: '001191110102MAD55U9H0F10002'
   ContentPropagator: '001191110102MAD55U9H0F10002'
   Label: '1'
-  ProduceID: 'f0a889e5-d0ad-4435-b333-1b5f1705bc63'
-  PropagateID: 'f0a889e5-d0ad-4435-b333-1b5f1705bc63'
-  ReservedCode1: 'f9fa7eaa-bb9e-4a49-a983-756b7c5b4dbd'
-  ReservedCode2: 'f9fa7eaa-bb9e-4a49-a983-756b7c5b4dbd'
+  ProduceID: '60945fe2-7499-4293-87b4-8f0f89327774'
+  PropagateID: '60945fe2-7499-4293-87b4-8f0f89327774'
+  ReservedCode1: 'bce75431-f7e3-4715-8f35-03e0775b8037'
+  ReservedCode2: 'bce75431-f7e3-4715-8f35-03e0775b8037'
 ---
 
 # AirBand Serial Protocol v1.4
@@ -37,16 +37,16 @@ One gesture produces exactly one line.
 
 | Line | Meaning on the web app | Typical gesture |
 | --- | --- | --- |
-| `INSTRUMENT,<NAME>` | select that instrument directly, e.g. `INSTRUMENT,GUITAR` (v1.2) | one swipe per instrument slot |
-| `INSTRUMENT,NEXT` | next instrument (wraps Piano→…→Organ→Piano) | — |
-| `INSTRUMENT,PREV` | previous instrument | — |
+| `INSTRUMENT,<NAME>` | select that instrument directly, e.g. `INSTRUMENT,GUITAR` (v1.2) | left / right swipe slots (Organ / Strings) |
+| `INSTRUMENT,NEXT` | next instrument (wraps Piano→…→Organ→Piano) | swipe up |
+| `INSTRUMENT,PREV` | previous instrument | swipe down |
 | `VOLUME,UP` | +10 % (max 100) | — |
 | `VOLUME,DOWN` | −10 % (min 0) | — |
 | `VOLUME,<0-100>` | absolute level, e.g. `VOLUME,55` | analog potentiometer (volume role) |
 | `BPM,UP` | +5 BPM (max 180) | — |
 | `BPM,DOWN` | −5 BPM (min 40) | — |
 | `BPM,<40-180>` | absolute tempo, e.g. `BPM,120` | analog potentiometer (tempo role) |
-| `PLAY,TOGGLE` | start / pause the groove | palm hold over the APDS sensor |
+| `PLAY,TOGGLE` | start / pause the groove | web app only (camera gesture / buttons); the sensor no longer sends it |
 | `NOTE,<1-7>` | start sounding that scale degree (do..ti, v1.3) | membrane keyboard keys 1-7, held |
 | `NOTEOFF,<1-7>` | stop sounding that degree (v1.3) | keyboard key released |
 | `FILTER,<0-100>` | master low-pass cutoff: 100 = bright/open (~12 kHz), 0 = covered/muffled (~200 Hz) (v1.4) | photoresistor, ambient light |
