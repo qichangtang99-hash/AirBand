@@ -36,13 +36,13 @@
  * Gesture mapping (protocol v1.4)
  *   swipe left   -> INSTRUMENT,ORGAN
  *   swipe right  -> INSTRUMENT,STRINGS
- *   swipe up     -> INSTRUMENT,GUITAR
- *   swipe down   -> INSTRUMENT,PIANO
- *   palm hold    -> PLAY,TOGGLE  (start when silent, stop while playing)
+ *   swipe up     -> INSTRUMENT,NEXT (wraps through all five instruments)
+ *   swipe down   -> INSTRUMENT,PREV (wraps through all five instruments)
  *   pot rotation -> BPM,<40-180> (set POT_ROLE_VOLUME to 1 for volume)
  *   keys 1-7     -> NOTE,<1-7> / NOTEOFF,<1-7>  (do..ti, hold to sound)
  *   light level  -> FILTER,<0-100> (bright = open tone, dark = muffled)
- * Synth stays selectable from the web app only.
+ * Playback is web-only: play/pause is controlled from the page (camera
+ * gesture or buttons), never from the sensor. Synth joins the up/down list.
  *
  * The web app echoes after every change:
  *   STATE,<INSTRUMENT>,<CHORD>,<BPM>,<PLAYING|PAUSED>,<VOLUME>
@@ -117,14 +117,9 @@ const uint32_t CHORD_FLASH_MS = 420;       // ring flash after a chord change
 const uint32_t RING_PERIOD_MS = 40;        // ~25 fps is plenty for 12 LEDs
 const uint32_t OLED_PERIOD_MS = 200;       // a U8glib page render costs ~60 ms
 
-// Palm-hold play/pause (proximity engine; the library returns 255 - PDATA,
-// so we work on a "closeness = 255 - level" scale: high = hand close).
-const int PROX_NEAR_THRESHOLD = 165;      // closeness >= this counts as hovering (hand ~5 cm)
-const int PROX_AWAY_THRESHOLD = 215;      // closeness <= this (hand far) re-arms the hold
-const uint32_t PROX_HOLD_MS = 180;       // hover must last this long
-const uint32_t PROX_REARM_MS = 150;      // hand away this long re-arms the sensor
-const uint32_t PROX_GESTURE_GAP_MS = 600; // recent swipes suppress the hover
-const uint32_t PROX_POLL_MS = 120;       // proximity polls are throttled (shared photodiodes)
+// Proximity hold was removed (playback is web-only); thresholds kept only for
+// the 'x' serial test key, which reports raw closeness = 255 - PDATA.
+const int PROX_NEAR_THRESHOLD = 165;      // closeness >= this = hand ~5 cm away
 
 // ------------------------------------------------------------- palettes ----
 struct Rgb {
@@ -359,77 +354,30 @@ void pollGesture() {
   switch (APDS.readGesture()) {
     case GESTURE_LEFT: selectInstrument(4); break;   // Organ
     case GESTURE_RIGHT: selectInstrument(3); break;  // Strings
-    case GESTURE_UP: selectInstrument(1); break;    // Guitar
-    case GESTURE_DOWN: selectInstrument(0); break;   // Piano
+    // Up/down walk the full five-instrument list, wrapping around at both
+    // ends. Track the instrument locally so consecutive swipes step one by
+    // one even before the web STATE echo arrives (fast, stable stepping).
+    case GESTURE_UP: {
+      int8_t inst = instrumentIndex(web.instrument);
+      if (inst < 0) inst = 0;
+      selectInstrument((inst + 1) % 5);
+      break;
+    }
+    case GESTURE_DOWN: {
+      int8_t inst = instrumentIndex(web.instrument);
+      if (inst < 0) inst = 0;
+      selectInstrument((inst + 5 - 1) % 5);
+      break;
+    }
     default: break;
   }
 }
 
-// Palm hold = play/pause.
-//
-// Two library quirks must be worked around here:
-//
-//  1. readProximity() returns (255 - PDATA), i.e. HIGH = FAR, LOW = NEAR.
-//     The original code compared against a "high means near" scale, so with
-//     no hand present the level sat near 255 and the firmware believed a
-//     palm was hovering - which fired PLAY,TOGGLE right after every swipe
-//     ("switching instruments stopped the performance").
-//  2. Every proximity read internally enables then disables the proximity
-//     engine, and gestureAvailable() itself turns the gesture engine OFF
-//     after reporting a gesture whenever proximity was enabled. Without
-//     restoring gesture mode explicitly the swipe detection degrades
-//     (left/right FIFO gets dropped).
-// So: levels are interpreted near = low, and the gesture engine is explicitly
-// re-enabled after every proximity poll.
-void pollProximity() {
-  static bool armed = true;
-  static uint32_t nearSince = 0;
-  static uint32_t awaySince = 0;
-  static uint32_t lastPoll = 0;
-
-  if (!apdsOk) return;
-
-  const uint32_t now = millis();
-  if (now - lastPoll < PROX_POLL_MS) return;  // throttle: leave time for gestures
-  lastPoll = now;
-
-  if (now - lastGestureAt < PROX_GESTURE_GAP_MS) {
-    // A swipe just happened or a hand is moving: give the gesture engine the
-    // chip to itself until things calm down again.
-    nearSince = 0;
-    return;
-  }
-
-  if (!APDS.proximityAvailable()) return;
-  const int level = APDS.readProximity();
-  if (level < 0) return;
-
-  // Near = LOW (see note 1): a palm at ~5 cm reads roughly 0-90, open air
-  // sits near 255. Thresholds below are on the "closeness" scale.
-  const int closeness = 255 - level;
-
-  if (armed) {
-    if (closeness >= PROX_NEAR_THRESHOLD) {
-      if (nearSince == 0) nearSince = now;
-      if (now - nearSince >= PROX_HOLD_MS && emitGesture("HOLD", "PLAY,TOGGLE")) {
-        web.playing = !web.playing;
-        oledDirty = true;
-        armed = false;
-        nearSince = 0;
-      }
-    } else {
-      nearSince = 0;
-    }
-  } else if (closeness <= PROX_AWAY_THRESHOLD) {
-    if (awaySince == 0) awaySince = now;
-    if (now - awaySince >= PROX_REARM_MS) {
-      armed = true;
-      awaySince = 0;
-    }
-  } else {
-    awaySince = 0;
-  }
-}
+// Proximity polling was removed entirely: playback is web-only (camera
+// gesture / buttons on the page), and with it gone the APDS-9960 runs the
+// gesture engine uninterrupted, which makes all four swipes crisper. The
+// photoresistor on A1 still drives FILTER. The 'x' test key remains for
+// debugging raw proximity values if the module ever needs re-checking.
 
 // ------------------------------------------------------------------ keypad ---
 #if USE_KEYPAD
@@ -674,7 +622,6 @@ void loop() {
 
   pollSerial();
   pollGesture();
-  pollProximity();
   pollPot();
   pollPhoto();
 #if USE_KEYPAD
