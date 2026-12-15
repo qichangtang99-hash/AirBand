@@ -244,9 +244,16 @@ void parseStateLine(char* line) {
   if (inst < 0 || chord < 0) return;
 
   const bool chordChanged = strcmp(web.chord, CHORD_NAMES[chord]) != 0;
+  // Only adopt the instrument when the web ACTUALLY changed it. Echoing a
+  // stale line used to overwrite the locally tracked instrument, so the next
+  // up/down swipe stepped from a wrong base and could land on the same
+  // instrument again ("swipes change the ring colour but never the sound").
+  const bool instrumentChanged = strcmp(web.instrument, INSTRUMENT_NAMES[inst]) != 0;
 
-  strncpy(web.instrument, INSTRUMENT_NAMES[inst], sizeof(web.instrument) - 1);
-  web.instrument[sizeof(web.instrument) - 1] = '\0';
+  if (instrumentChanged) {
+    strncpy(web.instrument, INSTRUMENT_NAMES[inst], sizeof(web.instrument) - 1);
+    web.instrument[sizeof(web.instrument) - 1] = '\0';
+  }
   strncpy(web.chord, CHORD_NAMES[chord], sizeof(web.chord) - 1);
   web.chord[sizeof(web.chord) - 1] = '\0';
   web.bpm = (uint8_t)constrain(atoi(fields[2]), 40, 180);

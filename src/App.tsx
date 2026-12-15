@@ -57,6 +57,7 @@ export default function App() {
   const lastChordAtRef = useRef(0);
   const simReleaseTimerRef = useRef<number | null>(null);
   const chordWristRef = useRef<{ x: number; y: number } | null>(null);
+  const lastBeatSentRef = useRef(0);
 
   const cameraSupported = useMemo(
     () => typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia),
@@ -415,12 +416,18 @@ export default function App() {
         if (previous.chord === chord && !previous.pendingChord) return;
         updateState({ ...previous, chord, pendingChord: null });
       };
-      // Beat sync for the LED ring: one light-weight BEAT line per down-beat
-      // (~1.5 lines/s at 90 BPM) so the firmware flashes exactly with the
-      // drum hits instead of free-running its own tempo guess.
+      // Beat sync for the LED ring: one light-weight BEAT line per
+      // down-beat, throttled to one per 600 ms. Unthrottled it floods the
+      // write queue when STATE lines are also flowing, delaying those STATE
+      // echoes - the ring then flashes with lag and, worse, stale STATE
+      // lines arriving late desync the instrument tracking.
       engine.onBeat = () => {
         const link = serialRef.current;
-        if (link?.connected) void link.send("BEAT");
+        if (!link?.connected) return;
+        const now = performance.now();
+        if (now - lastBeatSentRef.current < 600) return;
+        lastBeatSentRef.current = now;
+        void link.send("BEAT");
       };
 
       try {
